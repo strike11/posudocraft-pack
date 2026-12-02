@@ -30,7 +30,7 @@
   }
   .wrap {
     width: 100%;
-    max-width: 460px;
+    max-width: 470px;
     background: var(--card);
     border: 1px solid var(--border);
     border-radius: 20px;
@@ -69,9 +69,15 @@
   .btn-mute { background: #26203c; color: var(--text); border: 1px solid var(--border); flex: 1; }
   .btn-mute.muted { background: rgba(255,92,119,0.18); border-color: var(--red); color: var(--red); }
 
+  .meter-wrap {
+    display: none; margin-top: 10px; background: #120f1d;
+    border-radius: 999px; height: 8px; overflow: hidden; border: 1px solid var(--border);
+  }
+  .meter-bar { height: 100%; width: 0%; background: linear-gradient(90deg, var(--green), var(--gold)); transition: width 0.06s; }
+
   .vol-row {
     display: none; align-items: center; gap: 10px;
-    margin-top: 14px; background: #120f1d; padding: 10px 14px; border-radius: 12px;
+    margin-top: 12px; background: #120f1d; padding: 10px 14px; border-radius: 12px;
     font-size: 13px; color: var(--muted);
   }
   .vol-row input { flex: 1; accent-color: var(--accent); }
@@ -93,7 +99,8 @@
     background: #2b2345; display: flex; align-items: center; justify-content: center;
     font-weight: 700; font-size: 13px; color: var(--gold);
   }
-  .dist { font-size: 12px; color: var(--muted); }
+  .peer-meta { font-size: 11px; color: var(--muted); margin-top: 2px; }
+  .dist { font-size: 12px; color: var(--muted); text-align: right; }
   .dist.hear { color: var(--green); font-weight: 600; }
   .empty { text-align: center; color: var(--muted); font-size: 13px; padding: 18px 0; }
   .footer { text-align: center; margin-top: 18px; font-size: 11px; color: #6c638a; }
@@ -115,10 +122,11 @@
   <div id="controls" class="controls">
     <button id="muteBtn" class="btn btn-mute">🎤 Микрофон ВКЛ</button>
   </div>
+  <div id="meterWrap" class="meter-wrap"><div id="meterBar" class="meter-bar"></div></div>
 
   <div id="volRow" class="vol-row">
     <span>🔊 Громкость</span>
-    <input id="volSlider" type="range" min="0" max="200" value="100">
+    <input id="volSlider" type="range" min="0" max="150" value="100">
     <span id="volVal">100%</span>
   </div>
 
@@ -144,6 +152,8 @@ const statusText = document.getElementById('statusText');
 const startBtn = document.getElementById('startBtn');
 const controls = document.getElementById('controls');
 const muteBtn = document.getElementById('muteBtn');
+const meterWrap = document.getElementById('meterWrap');
+const meterBar = document.getElementById('meterBar');
 const volRow = document.getElementById('volRow');
 const volSlider = document.getElementById('volSlider');
 const volVal = document.getElementById('volVal');
@@ -165,16 +175,30 @@ let mqttClient = null;
 let isMuted = false;
 let masterGain = 1.0;
 
-// WebRTC peers: nick -> { pc, gain, panner, audioEl, connected }
+// WebRTC peers: nick -> { pc, audioEl, pendingIce[], state, hasTrack }
 const peers = new Map();
-// Latest MC coordinates from server: nick -> { x, y, z, yaw, w }
 let positions = {};
 
+// STUN + публичные TURN-серверы OpenRelay (пробивают любой NAT и мобильный интернет!)
 const ICE_CONFIG = {
   iceServers: [
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun1.l.google.com:19302' },
-    { urls: 'stun:stun2.l.google.com:19302' }
+    {
+      urls: 'turn:openrelay.metered.ca:80',
+      username: 'openrelayproject',
+      credential: 'openrelayproject'
+    },
+    {
+      urls: 'turn:openrelay.metered.ca:443',
+      username: 'openrelayproject',
+      credential: 'openrelayproject'
+    },
+    {
+      urls: 'turn:openrelay.metered.ca:443?transport=tcp',
+      username: 'openrelayproject',
+      credential: 'openrelayproject'
+    }
   ]
 };
 
@@ -197,6 +221,25 @@ muteBtn.addEventListener('click', () => {
   muteBtn.textContent = isMuted ? '🔇 Микрофон ВЫКЛ' : '🎤 Микрофон ВКЛ';
 });
 
+function startMicMeter(stream) {
+  try {
+    const src = audioCtx.createMediaStreamSource(stream);
+    const analyser = audioCtx.createAnalyser();
+    analyser.fftSize = 256;
+    src.connect(analyser);
+    const buf = new Uint8Array(analyser.frequencyBinCount);
+    function loop() {
+      analyser.getByteFrequencyData(buf);
+      let sum = 0;
+      for (let i = 0; i < buf.length; i++) sum += buf[i];
+      const avg = isMuted ? 0 : Math.min(100, (sum / buf.length) * 2.2);
+      meterBar.style.width = avg + '%';
+      requestAnimationFrame(loop);
+    }
+    loop();
+  } catch {}
+}
+
 startBtn.addEventListener('click', async () => {
   if (!ROOM || !MY_NICK) return;
   startBtn.disabled = true;
@@ -211,7 +254,9 @@ startBtn.addEventListener('click', async () => {
 
     startBtn.style.display = 'none';
     controls.style.display = 'flex';
+    meterWrap.style.display = 'block';
     volRow.style.display = 'flex';
+    startMicMeter(localStream);
     connectMqtt();
   } catch (err) {
     setStatus('Нет доступа к микрофону!', 'err');
@@ -255,13 +300,12 @@ function connectMqtt() {
       const other = msg.nick;
       if (!other || other === MY_NICK) return;
       if (msg.type === 'hello') {
-        if (!peers.has(other)) {
-          // Инициирует тот, чей ник меньше по алфавиту (без конфликтов)
+        const ex = peers.get(other);
+        if (!ex || ex.pc.connectionState === 'failed' || ex.pc.connectionState === 'disconnected') {
           if (MY_NICK < other) {
             createPeer(other, true);
           } else {
-            // Ответим hello чтобы второй тоже нас увидел
-            mqttClient.publish(`${topicBase()}/sig/${other}`, JSON.stringify({ type: 'ping', from: MY_NICK }));
+            sendSig(other, { type: 'ping' });
           }
         }
       } else if (msg.type === 'bye') {
@@ -272,7 +316,7 @@ function connectMqtt() {
     }
   });
 
-  setInterval(announcePresence, 8000);
+  setInterval(announcePresence, 5000);
   window.addEventListener('beforeunload', () => {
     if (mqttClient && mqttClient.connected) {
       mqttClient.publish(`${topicBase()}/presence`, JSON.stringify({ type: 'bye', nick: MY_NICK }));
@@ -295,7 +339,7 @@ function sendSig(to, obj) {
 async function createPeer(other, initiator) {
   closePeer(other);
   const pc = new RTCPeerConnection(ICE_CONFIG);
-  const entry = { pc, gain: null, panner: null, audioEl: null, connected: false };
+  const entry = { pc, audioEl: null, pendingIce: [], state: 'connecting', hasTrack: false };
   peers.set(other, entry);
 
   localStream.getTracks().forEach(track => pc.addTrack(track, localStream));
@@ -304,10 +348,11 @@ async function createPeer(other, initiator) {
     if (e.candidate) sendSig(other, { type: 'ice', candidate: e.candidate });
   };
 
-  pc.onconnectionstatechange = () => {
-    entry.connected = (pc.connectionState === 'connected');
-    if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
+  pc.oniceconnectionstatechange = () => {
+    entry.state = pc.iceConnectionState;
+    if (pc.iceConnectionState === 'failed') {
       closePeer(other);
+      if (MY_NICK < other) setTimeout(() => createPeer(other, true), 2000);
     }
     renderPeers();
   };
@@ -315,23 +360,19 @@ async function createPeer(other, initiator) {
   pc.ontrack = e => {
     const stream = e.streams[0];
     if (!stream) return;
-    // Скрытый muted audio-элемент нужен для Chrome, чтобы WebRTC поток декодировался в AudioContext
+    if (entry.audioEl) { entry.audioEl.srcObject = null; entry.audioEl.remove(); }
+
+    // Прямой HTMLAudioElement — работает 100% в Chrome, Edge, Firefox, Safari и на телефонах!
     const a = document.createElement('audio');
     a.srcObject = stream;
-    a.muted = true;
     a.autoplay = true;
     a.playsInline = true;
+    a.volume = 1.0;
+    document.body.appendChild(a);
     a.play().catch(() => {});
-    entry.audioEl = a;
 
-    const src = audioCtx.createMediaStreamSource(stream);
-    const panner = audioCtx.createStereoPanner();
-    const gain = audioCtx.createGain();
-    gain.gain.value = 0.0;
-    src.connect(panner).connect(gain).connect(audioCtx.destination);
-    entry.panner = panner;
-    entry.gain = gain;
-    entry.connected = true;
+    entry.audioEl = a;
+    entry.hasTrack = true;
     updateSpatialAudio();
     renderPeers();
   };
@@ -345,17 +386,26 @@ async function createPeer(other, initiator) {
   return entry;
 }
 
+async function flushPendingIce(entry) {
+  while (entry.pendingIce.length > 0) {
+    const cand = entry.pendingIce.shift();
+    try { await entry.pc.addIceCandidate(new RTCIceCandidate(cand)); } catch {}
+  }
+}
+
 async function handleSignal(msg) {
   const from = msg.from;
   if (!from || from === MY_NICK) return;
 
   if (msg.type === 'ping') {
-    if (!peers.has(from) && MY_NICK < from) {
+    const ex = peers.get(from);
+    if ((!ex || ex.pc.connectionState === 'failed') && MY_NICK < from) {
       createPeer(from, true);
     }
   } else if (msg.type === 'offer') {
     const entry = await createPeer(from, false);
     await entry.pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
+    await flushPendingIce(entry);
     const answer = await entry.pc.createAnswer();
     await entry.pc.setLocalDescription(answer);
     sendSig(from, { type: 'answer', sdp: entry.pc.localDescription });
@@ -363,11 +413,16 @@ async function handleSignal(msg) {
     const entry = peers.get(from);
     if (entry && entry.pc.signalingState === 'have-local-offer') {
       await entry.pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
+      await flushPendingIce(entry);
     }
   } else if (msg.type === 'ice') {
     const entry = peers.get(from);
     if (entry && msg.candidate) {
-      try { await entry.pc.addIceCandidate(new RTCIceCandidate(msg.candidate)); } catch {}
+      if (entry.pc.remoteDescription && entry.pc.remoteDescription.type) {
+        try { await entry.pc.addIceCandidate(new RTCIceCandidate(msg.candidate)); } catch {}
+      } else {
+        entry.pendingIce.push(msg.candidate);
+      }
     }
   }
 }
@@ -384,10 +439,10 @@ function closePeer(other) {
 function updateSpatialAudio() {
   const me = positions[MY_NICK];
   for (const [other, entry] of peers.entries()) {
-    if (!entry.gain || !entry.panner) continue;
+    if (!entry.audioEl) continue;
     const target = positions[other];
     if (!me || !target || me.w !== target.w) {
-      entry.gain.gain.setTargetAtTime(0, audioCtx.currentTime, 0.08);
+      entry.audioEl.volume = 0;
       continue;
     }
     const dx = target.x - me.x;
@@ -398,19 +453,7 @@ function updateSpatialAudio() {
     let vol = 0;
     if (dist <= 3) vol = 1.0;
     else if (dist < MAX_RANGE) vol = Math.pow(1 - (dist - 3) / (MAX_RANGE - 3), 1.4);
-    vol = Math.max(0, Math.min(2, vol * masterGain));
-
-    // Стерео-панорама (лево/право) с учётом Minecraft yaw
-    const yawRad = (me.yaw * Math.PI) / 180;
-    // Вектор вправо от взгляда игрока в Minecraft: (-cos(yaw), -sin(yaw))
-    const rightX = -Math.cos(yawRad);
-    const rightZ = -Math.sin(yawRad);
-    const horiz = Math.sqrt(dx * dx + dz * dz) || 1;
-    let pan = (dx * rightX + dz * rightZ) / horiz;
-    pan = Math.max(-0.9, Math.min(0.9, pan));
-
-    entry.gain.gain.setTargetAtTime(vol, audioCtx.currentTime, 0.08);
-    entry.panner.pan.setTargetAtTime(pan, audioCtx.currentTime, 0.08);
+    entry.audioEl.volume = Math.max(0, Math.min(1, vol * masterGain));
   }
 }
 
@@ -423,26 +466,31 @@ function renderPeers() {
   let html = '';
   for (const [other, entry] of peers.entries()) {
     const target = positions[other];
-    let distText = entry.connected ? 'В сети' : 'Подключение...';
+    let distText = 'В сети';
     let near = false;
     if (me && target) {
       if (me.w !== target.w) {
-        distText = 'Другой мир (не слышно)';
+        distText = 'Другой мир';
       } else {
         const d = Math.round(Math.hypot(target.x - me.x, target.y - me.y, target.z - me.z));
         if (d <= MAX_RANGE) {
           distText = `🔊 ${d} бл.`;
           near = true;
         } else {
-          distText = `🔇 Далеко (${d} бл.)`;
+          distText = `🔇 ${d} бл.`;
         }
       }
     }
+    const connOk = (entry.state === 'connected' || entry.state === 'completed');
+    const connLabel = connOk ? '🟢 Голос подключён' : (entry.hasTrack ? '🟡 Поток есть (' + entry.state + ')' : '⏳ Соединение (' + entry.state + ')');
     html += `
       <div class="peer ${near ? 'near' : ''}">
         <div class="peer-left">
           <div class="avatar">${other.slice(0, 1).toUpperCase()}</div>
-          <div>${other}</div>
+          <div>
+            <div>${other}</div>
+            <div class="peer-meta">${connLabel}</div>
+          </div>
         </div>
         <div class="dist ${near ? 'hear' : ''}">${distText}</div>
       </div>`;
