@@ -257,9 +257,17 @@
 <script>
 const params = new URLSearchParams(location.search);
 const ROOM = (params.get('room') || '').trim();
-const MY_NICK = (params.get('nick') || '').trim();
+const TOKEN = (params.get('token') || '').trim();
 const MAX_RANGE = Math.max(5, parseFloat(params.get('range') || '35'));
 const TARGET_RATE = 24000; // HD 24 кГц 16-bit PCM — кристально чистый голос!
+
+let MY_NICK = '';
+let MY_PUB = '';
+
+async function sha256Short(str) {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(str));
+  return Array.from(new Uint8Array(buf).slice(0, 6)).map(b => b.toString(16).padStart(2, '0')).join('');
+}
 
 const myHead = document.getElementById('myHead');
 const nickSub = document.getElementById('nickSub');
@@ -287,13 +295,12 @@ function avatarUrl(nick) {
 }
 
 rangeLabel.textContent = `Радиус: ${MAX_RANGE} бл.`;
-if (MY_NICK && ROOM) {
-  nickSub.textContent = `Игрок: ${MY_NICK}`;
-  myHead.src = avatarUrl(MY_NICK);
-  myHead.onerror = () => { myHead.src = 'https://mc-heads.net/avatar/Steve/64'; };
+if (TOKEN && ROOM) {
+  nickSub.textContent = 'Проверка сессии...';
+  sha256Short(TOKEN).then(h => { MY_PUB = h; });
 } else {
   startBtn.disabled = true;
-  startBtn.textContent = 'Открой ссылку через /voice в Minecraft';
+  startBtn.textContent = 'Открой защищённую ссылку через /voice в Minecraft';
 }
 
 let localStream = null;
@@ -394,7 +401,8 @@ gateBtn.addEventListener('click', () => {
 function topicBase() { return `posudocraft/v/${ROOM}`; }
 
 startBtn.addEventListener('click', async () => {
-  if (!ROOM || !MY_NICK) return;
+  if (!ROOM || !TOKEN) return;
+  if (!MY_PUB) MY_PUB = await sha256Short(TOKEN);
   startBtn.disabled = true;
   setStatus('Микрофон...', '');
   try {
@@ -459,7 +467,7 @@ function setupMicSender(stream) {
     const sending = !isMuted && (triggered || silenceHold > 0);
     meterBar.classList.toggle('active', sending);
 
-    if (!sending || !mqttClient || !mqttClient.connected) return;
+    if (!sending || !MY_NICK || !mqttClient || !mqttClient.connected) return;
 
     // HD 24 кГц 16-bit PCM с усредняющим анти-алиасинг ресэмплингом (никакого шума и песка!)
     const outLen = Math.floor(input.length / ratio);
@@ -529,18 +537,18 @@ function playIncomingAudio(nick, uint8) {
 }
 
 function connectMqtt() {
-  setStatus('Подключение...', '');
-  const clientId = 'pv_' + MY_NICK.replace(/[^a-zA-Z0-9]/g, '') + '_' + Math.random().toString(16).slice(2, 8);
+  setStatus('Авторизация...', '');
+  const clientId = 'pv_' + (MY_PUB || 'anon') + '_' + Math.random().toString(16).slice(2, 7);
   mqttClient = mqtt.connect('wss://broker.emqx.io:8084/mqtt', {
     clientId, clean: true, reconnectPeriod: 2000, connectTimeout: 10000
   });
 
   mqttClient.on('connect', () => {
-    setStatus('Подключено', 'ok');
+    setStatus(MY_NICK ? 'Подключено' : 'Ожидание сервера...', MY_NICK ? 'ok' : '');
     mqttClient.subscribe(`${topicBase()}/pos`);
     mqttClient.subscribe(`${topicBase()}/presence`);
     mqttClient.subscribe(`${topicBase()}/audio/+`);
-    announcePresence();
+    if (MY_NICK) announcePresence();
   });
 
   mqttClient.on('reconnect', () => setStatus('Переподключение...', ''));
@@ -550,7 +558,7 @@ function connectMqtt() {
     const audioPrefix = `${topicBase()}/audio/`;
     if (topic.startsWith(audioPrefix)) {
       const from = topic.slice(audioPrefix.length);
-      if (from && from !== MY_NICK) {
+      if (from && MY_NICK && from !== MY_NICK) {
         playIncomingAudio(from, new Uint8Array(payload.buffer, payload.byteOffset, payload.byteLength));
       }
       return;
@@ -561,11 +569,30 @@ function connectMqtt() {
 
     if (topic === `${topicBase()}/pos`) {
       positions = msg || {};
+      // Определяем свой реальный ник ТОЛЬКО по крипто-хэшу SHA-256(token) от сервера!
+      let verifiedNick = '';
+      for (const [n, info] of Object.entries(positions)) {
+        if (info && info.p === MY_PUB) { verifiedNick = n; break; }
+      }
+      if (verifiedNick) {
+        if (MY_NICK !== verifiedNick) {
+          MY_NICK = verifiedNick;
+          nickSub.textContent = `Игрок: ${MY_NICK}`;
+          myHead.src = avatarUrl(MY_NICK);
+          myHead.onerror = () => { myHead.src = 'https://mc-heads.net/avatar/Steve/64'; };
+          setStatus('Подключено', 'ok');
+          announcePresence();
+        }
+      } else if (Object.keys(positions).length > 0) {
+        MY_NICK = '';
+        setStatus('Токен недействителен — введи /voice', 'err');
+        nickSub.textContent = 'Сессия истекла (введи /voice в игре)';
+      }
       updateSpatialAudio();
       updatePeerCardsUI();
     } else if (topic === `${topicBase()}/presence`) {
       const other = msg.nick;
-      if (!other || other === MY_NICK) return;
+      if (!other || !MY_NICK || other === MY_NICK) return;
       if (msg.type === 'hello') {
         getOrCreatePeer(other);
       } else if (msg.type === 'bye') {
@@ -594,7 +621,7 @@ function connectMqtt() {
 }
 
 function announcePresence() {
-  if (mqttClient && mqttClient.connected) {
+  if (MY_NICK && mqttClient && mqttClient.connected) {
     mqttClient.publish(`${topicBase()}/presence`, JSON.stringify({ type: 'hello', nick: MY_NICK }));
   }
 }
