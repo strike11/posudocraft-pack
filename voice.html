@@ -122,6 +122,7 @@
 
   <div id="controls" class="controls">
     <button id="muteBtn" class="btn btn-mute">🎤 Микрофон ВКЛ</button>
+    <button id="gateBtn" class="btn btn-mute" style="flex:0.75;font-size:13px;">🎚 Шумодав: Мягкий</button>
   </div>
   <div id="meterWrap" class="meter-wrap"><div id="meterBar" class="meter-bar"></div></div>
 
@@ -154,6 +155,7 @@ const statusText = document.getElementById('statusText');
 const startBtn = document.getElementById('startBtn');
 const controls = document.getElementById('controls');
 const muteBtn = document.getElementById('muteBtn');
+const gateBtn = document.getElementById('gateBtn');
 const meterWrap = document.getElementById('meterWrap');
 const meterBar = document.getElementById('meterBar');
 const volRow = document.getElementById('volRow');
@@ -175,6 +177,7 @@ let localStream = null;
 let audioCtx = null;
 let mqttClient = null;
 let isMuted = false;
+let gateEnabled = true;
 let masterGain = 1.2;
 
 // Активные игроки в войсе: nick -> { lastSeen, lastTalk, nextPlayTime, gainNode, pannerNode }
@@ -222,6 +225,11 @@ muteBtn.addEventListener('click', () => {
   muteBtn.textContent = isMuted ? '🔇 Микрофон ВЫКЛ' : '🎤 Микрофон ВКЛ';
 });
 
+gateBtn.addEventListener('click', () => {
+  gateEnabled = !gateEnabled;
+  gateBtn.textContent = gateEnabled ? '🎚 Шумодав: Мягкий' : '🔓 Шумодав: ВЫКЛ';
+});
+
 function topicBase() { return `posudocraft/v/${ROOM}`; }
 
 startBtn.addEventListener('click', async () => {
@@ -253,7 +261,13 @@ startBtn.addEventListener('click', async () => {
 function setupMicSender(stream) {
   const src = audioCtx.createMediaStreamSource(stream);
   const proc = audioCtx.createScriptProcessor(4096, 1, 1);
-  // Нулевой gain чтобы не слышать самого себя (эхо), но ScriptProcessor работал в Chrome
+  // Якорь активности: сверхтихий сигнал не даёт Chrome усыплять вкладку, когда игрок переключился в Minecraft!
+  const keepAliveOsc = audioCtx.createOscillator();
+  const keepAliveGain = audioCtx.createGain();
+  keepAliveGain.gain.value = 0.00001;
+  keepAliveOsc.connect(keepAliveGain).connect(audioCtx.destination);
+  keepAliveOsc.start();
+
   const zeroGain = audioCtx.createGain();
   zeroGain.gain.value = 0;
   src.connect(proc);
@@ -265,18 +279,19 @@ function setupMicSender(stream) {
 
   proc.onaudioprocess = (e) => {
     const input = e.inputBuffer.getChannelData(0);
-    // Вычисляем RMS-громкость
     let sumSq = 0;
     for (let i = 0; i < input.length; i++) sumSq += input[i] * input[i];
     const rms = Math.sqrt(sumSq / input.length);
-    const levelPct = isMuted ? 0 : Math.min(100, rms * 450);
+    const levelPct = isMuted ? 0 : Math.min(100, rms * 500);
     meterBar.style.width = levelPct + '%';
 
     if (isMuted || !mqttClient || !mqttClient.connected) return;
-    // Шумоподавление (шлём только когда говоришь + короткий хвост)
-    if (rms > 0.008) silenceHold = 4;
-    else if (silenceHold > 0) silenceHold--;
-    else return;
+    if (gateEnabled) {
+      // Мягкий порог + удержание ~1.1 сек после речи, чтобы не обрезать окончания фраз!
+      if (rms > 0.0025) silenceHold = 13;
+      else if (silenceHold > 0) silenceHold--;
+      else return;
+    }
 
     const outLen = Math.floor(input.length / ratio);
     const encoded = new Uint8Array(outLen);
@@ -313,14 +328,22 @@ function playIncomingAudio(nick, uint8) {
   const buf = audioCtx.createBuffer(1, len, TARGET_RATE);
   const ch = buf.getChannelData(0);
   for (let i = 0; i < len; i++) ch[i] = MULAW_TABLE[uint8[i]];
+  // Микро-сглаживание краёв (убирает щелчки на стыках)
+  const fade = Math.min(24, Math.floor(len / 8));
+  for (let i = 0; i < fade; i++) {
+    const k = i / fade;
+    ch[i] *= k;
+    ch[len - 1 - i] *= k;
+  }
 
   const src = audioCtx.createBufferSource();
   src.buffer = buf;
   src.connect(entry.pannerNode);
 
   const now = audioCtx.currentTime;
-  if (entry.nextPlayTime < now || entry.nextPlayTime > now + 0.45) {
-    entry.nextPlayTime = now + 0.04;
+  // Jitter-буфер 140мс сглаживает любые скачки пинга без пропадания голоса!
+  if (entry.nextPlayTime < now || entry.nextPlayTime > now + 0.65) {
+    entry.nextPlayTime = now + 0.14;
   }
   src.start(entry.nextPlayTime);
   entry.nextPlayTime += buf.duration;
