@@ -106,11 +106,17 @@
     font-size: 12px; color: var(--muted);
   }
   .meter-track {
-    flex: 1; height: 7px; background: #14161b; border-radius: 999px; overflow: hidden;
+    position: relative;
+    flex: 1; height: 10px; background: #14161b; border-radius: 999px; overflow: hidden;
     border: 1px solid var(--border);
   }
   .meter-fill {
-    height: 100%; width: 0%; background: var(--green); transition: width 0.05s;
+    height: 100%; width: 0%; background: var(--yellow); transition: width 0.04s, background 0.08s;
+  }
+  .meter-fill.active { background: var(--green); }
+  .meter-thresh {
+    position: absolute; top: 0; bottom: 0; width: 2px;
+    background: #ff5c77; box-shadow: 0 0 6px #ff5c77; pointer-events: none;
   }
 
   .master-box {
@@ -212,7 +218,16 @@
 
       <div class="meter-row">
         <span>Микрофон</span>
-        <div class="meter-track"><div id="meterBar" class="meter-fill"></div></div>
+        <div class="meter-track">
+          <div id="meterBar" class="meter-fill"></div>
+          <div id="meterThresh" class="meter-thresh" style="left: 15%;"></div>
+        </div>
+      </div>
+
+      <div class="master-box">
+        <span>🎚 Порог микрофона</span>
+        <input id="threshSlider" type="range" min="0" max="100" value="15">
+        <span id="threshVal" class="vol-num">15%</span>
       </div>
 
       <div class="master-box">
@@ -242,7 +257,7 @@ const params = new URLSearchParams(location.search);
 const ROOM = (params.get('room') || '').trim();
 const MY_NICK = (params.get('nick') || '').trim();
 const MAX_RANGE = Math.max(5, parseFloat(params.get('range') || '35'));
-const TARGET_RATE = 12000;
+const TARGET_RATE = 24000; // HD 24 кГц 16-bit PCM — кристально чистый голос!
 
 const myHead = document.getElementById('myHead');
 const nickSub = document.getElementById('nickSub');
@@ -254,6 +269,9 @@ const activePanel = document.getElementById('activePanel');
 const muteBtn = document.getElementById('muteBtn');
 const gateBtn = document.getElementById('gateBtn');
 const meterBar = document.getElementById('meterBar');
+const meterThresh = document.getElementById('meterThresh');
+const threshSlider = document.getElementById('threshSlider');
+const threshVal = document.getElementById('threshVal');
 const volSlider = document.getElementById('volSlider');
 const volVal = document.getElementById('volVal');
 const peersEl = document.getElementById('peers');
@@ -281,6 +299,18 @@ let mqttClient = null;
 let isMuted = false;
 let gateEnabled = true;
 let masterGain = 1.2;
+let micThresholdPct = parseInt(localStorage.getItem('posudovoice_thresh') || '15', 10);
+if (isNaN(micThresholdPct)) micThresholdPct = 15;
+threshSlider.value = String(micThresholdPct);
+threshVal.textContent = micThresholdPct + '%';
+meterThresh.style.left = micThresholdPct + '%';
+
+threshSlider.addEventListener('input', () => {
+  micThresholdPct = parseInt(threshSlider.value, 10);
+  threshVal.textContent = micThresholdPct + '%';
+  meterThresh.style.left = micThresholdPct + '%';
+  try { localStorage.setItem('posudovoice_thresh', String(micThresholdPct)); } catch {}
+});
 
 // Сохранённые настройки громкости для каждого игрока: nick -> { vol: 0..2, muted: bool }
 const savedPeerPrefs = JSON.parse(localStorage.getItem('posudovoice_prefs') || '{}');
@@ -371,6 +401,11 @@ startBtn.addEventListener('click', async () => {
 
 function setupMicSender(stream) {
   const src = audioCtx.createMediaStreamSource(stream);
+  // High-pass фильтр 80 Гц убирает гул вентилятора и задувание микрофона
+  const hp = audioCtx.createBiquadFilter();
+  hp.type = 'highpass';
+  hp.frequency.value = 80;
+
   const proc = audioCtx.createScriptProcessor(4096, 1, 1);
 
   const keepAliveOsc = audioCtx.createOscillator();
@@ -381,7 +416,8 @@ function setupMicSender(stream) {
 
   const zeroGain = audioCtx.createGain();
   zeroGain.gain.value = 0;
-  src.connect(proc);
+  src.connect(hp);
+  hp.connect(proc);
   proc.connect(zeroGain);
   zeroGain.connect(audioCtx.destination);
 
@@ -393,21 +429,31 @@ function setupMicSender(stream) {
     let sumSq = 0;
     for (let i = 0; i < input.length; i++) sumSq += input[i] * input[i];
     const rms = Math.sqrt(sumSq / input.length);
-    meterBar.style.width = (isMuted ? 0 : Math.min(100, rms * 500)) + '%';
+    // Логарифмическая/плавная шкала 0..100% для удобной настройки порога
+    const levelPct = isMuted ? 0 : Math.min(100, Math.sqrt(rms) * 220);
+    meterBar.style.width = levelPct + '%';
 
-    if (isMuted || !mqttClient || !mqttClient.connected) return;
-    if (gateEnabled) {
-      if (rms > 0.0025) silenceHold = 13;
-      else if (silenceHold > 0) silenceHold--;
-      else return;
-    }
+    const triggered = !gateEnabled || levelPct >= micThresholdPct;
+    if (triggered) silenceHold = 12;
+    else if (silenceHold > 0) silenceHold--;
 
+    const sending = !isMuted && (triggered || silenceHold > 0);
+    meterBar.classList.toggle('active', sending);
+
+    if (!sending || !mqttClient || !mqttClient.connected) return;
+
+    // HD 24 кГц 16-bit PCM с усредняющим анти-алиасинг ресэмплингом (никакого шума и песка!)
     const outLen = Math.floor(input.length / ratio);
-    const encoded = new Uint8Array(outLen);
+    const pcm16 = new Int16Array(outLen);
     for (let i = 0; i < outLen; i++) {
-      encoded[i] = linearToMulaw(input[Math.floor(i * ratio)]);
+      const start = Math.floor(i * ratio);
+      const end = Math.min(input.length, Math.max(start + 1, Math.floor((i + 1) * ratio)));
+      let acc = 0;
+      for (let j = start; j < end; j++) acc += input[j];
+      const s = Math.max(-1, Math.min(1, acc / (end - start)));
+      pcm16[i] = s < 0 ? (s * 32768) : (s * 32767);
     }
-    mqttClient.publish(`${topicBase()}/audio/${MY_NICK}`, encoded, { qos: 0 });
+    mqttClient.publish(`${topicBase()}/audio/${MY_NICK}`, new Uint8Array(pcm16.buffer), { qos: 0 });
   };
 }
 
@@ -433,17 +479,22 @@ function playIncomingAudio(nick, uint8) {
   const entry = getOrCreatePeer(nick);
   entry.lastTalk = Date.now();
 
-  const len = uint8.length;
-  if (len < 10) return;
-  const buf = audioCtx.createBuffer(1, len, TARGET_RATE);
-  const ch = buf.getChannelData(0);
-  for (let i = 0; i < len; i++) ch[i] = MULAW_TABLE[uint8[i]];
+  const samples = Math.floor(uint8.byteLength / 2);
+  if (samples < 10) return;
+  // Копируем в выровненный ArrayBuffer для Int16Array
+  const aligned = new Uint8Array(samples * 2);
+  aligned.set(uint8.subarray(0, samples * 2));
+  const pcm16 = new Int16Array(aligned.buffer);
 
-  const fade = Math.min(24, Math.floor(len / 8));
+  const buf = audioCtx.createBuffer(1, samples, TARGET_RATE);
+  const ch = buf.getChannelData(0);
+  for (let i = 0; i < samples; i++) ch[i] = pcm16[i] / 32768.0;
+
+  const fade = Math.min(36, Math.floor(samples / 8));
   for (let i = 0; i < fade; i++) {
     const k = i / fade;
     ch[i] *= k;
-    ch[len - 1 - i] *= k;
+    ch[samples - 1 - i] *= k;
   }
 
   const src = audioCtx.createBufferSource();
