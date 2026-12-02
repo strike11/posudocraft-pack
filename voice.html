@@ -1,0 +1,454 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>🎙 ПОСУДОКРАФТ — 3D Войсчат</title>
+<script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
+<style>
+  :root {
+    --bg: #0d0b14;
+    --card: #181426;
+    --border: #2f264a;
+    --accent: #b86bff;
+    --gold: #ffd166;
+    --green: #38e58c;
+    --red: #ff5c77;
+    --text: #f3effa;
+    --muted: #9a90b8;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+    background: radial-gradient(circle at top, #1f1638 0%, var(--bg) 65%);
+    color: var(--text);
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+  }
+  .wrap {
+    width: 100%;
+    max-width: 460px;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 20px;
+    padding: 24px;
+    box-shadow: 0 20px 60px rgba(0,0,0,0.6), 0 0 35px rgba(184,107,255,0.12);
+  }
+  .header { text-align: center; margin-bottom: 18px; }
+  .header h1 {
+    font-size: 22px;
+    letter-spacing: 0.5px;
+    background: linear-gradient(90deg, var(--gold), var(--accent));
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+  }
+  .sub { font-size: 13px; color: var(--muted); margin-top: 4px; }
+  .pill {
+    display: inline-flex; align-items: center; gap: 8px;
+    background: #120f1d; border: 1px solid var(--border);
+    padding: 6px 14px; border-radius: 999px; font-size: 13px; margin-top: 10px;
+  }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); }
+  .dot.ok { background: var(--green); box-shadow: 0 0 10px var(--green); }
+  .dot.err { background: var(--red); }
+
+  .btn {
+    width: 100%; padding: 14px 18px; border: none; border-radius: 14px;
+    font-size: 15px; font-weight: 700; cursor: pointer; transition: 0.15s;
+    display: flex; align-items: center; justify-content: center; gap: 8px;
+  }
+  .btn-start {
+    background: linear-gradient(135deg, #9b4dff, #ff5ca8);
+    color: #fff; box-shadow: 0 8px 25px rgba(155,77,255,0.35);
+  }
+  .btn-start:hover { transform: translateY(-1px); filter: brightness(1.08); }
+  .controls { display: none; gap: 10px; margin-top: 14px; }
+  .btn-mute { background: #26203c; color: var(--text); border: 1px solid var(--border); flex: 1; }
+  .btn-mute.muted { background: rgba(255,92,119,0.18); border-color: var(--red); color: var(--red); }
+
+  .vol-row {
+    display: none; align-items: center; gap: 10px;
+    margin-top: 14px; background: #120f1d; padding: 10px 14px; border-radius: 12px;
+    font-size: 13px; color: var(--muted);
+  }
+  .vol-row input { flex: 1; accent-color: var(--accent); }
+
+  .section-title {
+    font-size: 12px; text-transform: uppercase; letter-spacing: 1px;
+    color: var(--muted); margin: 20px 0 10px; display: flex; justify-content: space-between;
+  }
+  .peers { display: flex; flex-direction: column; gap: 8px; max-height: 260px; overflow-y: auto; }
+  .peer {
+    display: flex; align-items: center; justify-content: space-between;
+    background: #120f1d; border: 1px solid var(--border);
+    padding: 10px 14px; border-radius: 12px; font-size: 14px;
+  }
+  .peer.near { border-color: rgba(56,229,140,0.45); }
+  .peer-left { display: flex; align-items: center; gap: 10px; }
+  .avatar {
+    width: 28px; height: 28px; border-radius: 6px;
+    background: #2b2345; display: flex; align-items: center; justify-content: center;
+    font-weight: 700; font-size: 13px; color: var(--gold);
+  }
+  .dist { font-size: 12px; color: var(--muted); }
+  .dist.hear { color: var(--green); font-weight: 600; }
+  .empty { text-align: center; color: var(--muted); font-size: 13px; padding: 18px 0; }
+  .footer { text-align: center; margin-top: 18px; font-size: 11px; color: #6c638a; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="header">
+    <h1>🎙 ПОСУДОКРАФТ 3D VOICE</h1>
+    <div class="sub">Войсчат без модов • Java &amp; Bedrock</div>
+    <div class="pill">
+      <span id="dot" class="dot"></span>
+      <span id="statusText">Готов к подключению</span>
+    </div>
+  </div>
+
+  <button id="startBtn" class="btn btn-start">🎙 Включить микрофон и войти</button>
+
+  <div id="controls" class="controls">
+    <button id="muteBtn" class="btn btn-mute">🎤 Микрофон ВКЛ</button>
+  </div>
+
+  <div id="volRow" class="vol-row">
+    <span>🔊 Громкость</span>
+    <input id="volSlider" type="range" min="0" max="200" value="100">
+    <span id="volVal">100%</span>
+  </div>
+
+  <div class="section-title">
+    <span>Игроки в войсчате</span>
+    <span id="rangeLabel">Радиус: 35 бл.</span>
+  </div>
+  <div id="peers" class="peers">
+    <div class="empty">Нажми «Включить микрофон», чтобы подключиться к игрокам рядом.</div>
+  </div>
+
+  <div class="footer" id="nickInfo">Открой эту страницу через команду /voice в Minecraft</div>
+</div>
+
+<script>
+const params = new URLSearchParams(location.search);
+const ROOM = (params.get('room') || '').trim();
+const MY_NICK = (params.get('nick') || '').trim();
+const MAX_RANGE = Math.max(5, parseFloat(params.get('range') || '35'));
+
+const dot = document.getElementById('dot');
+const statusText = document.getElementById('statusText');
+const startBtn = document.getElementById('startBtn');
+const controls = document.getElementById('controls');
+const muteBtn = document.getElementById('muteBtn');
+const volRow = document.getElementById('volRow');
+const volSlider = document.getElementById('volSlider');
+const volVal = document.getElementById('volVal');
+const peersEl = document.getElementById('peers');
+const rangeLabel = document.getElementById('rangeLabel');
+const nickInfo = document.getElementById('nickInfo');
+
+rangeLabel.textContent = `Радиус: ${MAX_RANGE} бл.`;
+if (MY_NICK && ROOM) {
+  nickInfo.textContent = `Игрок: ${MY_NICK} • Сервер: posudocraft.sosal.today`;
+} else {
+  startBtn.disabled = true;
+  startBtn.textContent = '❌ Открой ссылку из /voice в Minecraft';
+}
+
+let localStream = null;
+let audioCtx = null;
+let mqttClient = null;
+let isMuted = false;
+let masterGain = 1.0;
+
+// WebRTC peers: nick -> { pc, gain, panner, audioEl, connected }
+const peers = new Map();
+// Latest MC coordinates from server: nick -> { x, y, z, yaw, w }
+let positions = {};
+
+const ICE_CONFIG = {
+  iceServers: [
+    { urls: 'stun:stun.l.google.com:19302' },
+    { urls: 'stun:stun1.l.google.com:19302' },
+    { urls: 'stun:stun2.l.google.com:19302' }
+  ]
+};
+
+function setStatus(text, cls) {
+  statusText.textContent = text;
+  dot.className = 'dot ' + (cls || '');
+}
+
+volSlider.addEventListener('input', () => {
+  masterGain = parseInt(volSlider.value, 10) / 100;
+  volVal.textContent = volSlider.value + '%';
+  updateSpatialAudio();
+});
+
+muteBtn.addEventListener('click', () => {
+  if (!localStream) return;
+  isMuted = !isMuted;
+  localStream.getAudioTracks().forEach(t => t.enabled = !isMuted);
+  muteBtn.classList.toggle('muted', isMuted);
+  muteBtn.textContent = isMuted ? '🔇 Микрофон ВЫКЛ' : '🎤 Микрофон ВКЛ';
+});
+
+startBtn.addEventListener('click', async () => {
+  if (!ROOM || !MY_NICK) return;
+  startBtn.disabled = true;
+  setStatus('Запрос микрофона...', '');
+  try {
+    localStream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      video: false
+    });
+    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === 'suspended') await audioCtx.resume();
+
+    startBtn.style.display = 'none';
+    controls.style.display = 'flex';
+    volRow.style.display = 'flex';
+    connectMqtt();
+  } catch (err) {
+    setStatus('Нет доступа к микрофону!', 'err');
+    startBtn.disabled = false;
+    alert('Разреши доступ к микрофону в браузере и нажми кнопку ещё раз.');
+  }
+});
+
+function topicBase() { return `posudocraft/v/${ROOM}`; }
+
+function connectMqtt() {
+  setStatus('Подключение к серверу...', '');
+  const clientId = 'pv_' + MY_NICK.replace(/[^a-zA-Z0-9]/g, '') + '_' + Math.random().toString(16).slice(2, 8);
+  mqttClient = mqtt.connect('wss://broker.emqx.io:8084/mqtt', {
+    clientId,
+    clean: true,
+    reconnectPeriod: 3000,
+    connectTimeout: 10000
+  });
+
+  mqttClient.on('connect', () => {
+    setStatus(`В сети как ${MY_NICK}`, 'ok');
+    mqttClient.subscribe(`${topicBase()}/pos`);
+    mqttClient.subscribe(`${topicBase()}/presence`);
+    mqttClient.subscribe(`${topicBase()}/sig/${MY_NICK}`);
+    announcePresence();
+  });
+
+  mqttClient.on('reconnect', () => setStatus('Переподключение...', ''));
+  mqttClient.on('error', () => setStatus('Ошибка связи', 'err'));
+
+  mqttClient.on('message', (topic, payload) => {
+    let msg;
+    try { msg = JSON.parse(payload.toString()); } catch { return; }
+
+    if (topic === `${topicBase()}/pos`) {
+      positions = msg || {};
+      updateSpatialAudio();
+      renderPeers();
+    } else if (topic === `${topicBase()}/presence`) {
+      const other = msg.nick;
+      if (!other || other === MY_NICK) return;
+      if (msg.type === 'hello') {
+        if (!peers.has(other)) {
+          // Инициирует тот, чей ник меньше по алфавиту (без конфликтов)
+          if (MY_NICK < other) {
+            createPeer(other, true);
+          } else {
+            // Ответим hello чтобы второй тоже нас увидел
+            mqttClient.publish(`${topicBase()}/sig/${other}`, JSON.stringify({ type: 'ping', from: MY_NICK }));
+          }
+        }
+      } else if (msg.type === 'bye') {
+        closePeer(other);
+      }
+    } else if (topic === `${topicBase()}/sig/${MY_NICK}`) {
+      handleSignal(msg);
+    }
+  });
+
+  setInterval(announcePresence, 8000);
+  window.addEventListener('beforeunload', () => {
+    if (mqttClient && mqttClient.connected) {
+      mqttClient.publish(`${topicBase()}/presence`, JSON.stringify({ type: 'bye', nick: MY_NICK }));
+    }
+  });
+}
+
+function announcePresence() {
+  if (mqttClient && mqttClient.connected) {
+    mqttClient.publish(`${topicBase()}/presence`, JSON.stringify({ type: 'hello', nick: MY_NICK }));
+  }
+}
+
+function sendSig(to, obj) {
+  if (mqttClient && mqttClient.connected) {
+    mqttClient.publish(`${topicBase()}/sig/${to}`, JSON.stringify({ ...obj, from: MY_NICK }));
+  }
+}
+
+async function createPeer(other, initiator) {
+  closePeer(other);
+  const pc = new RTCPeerConnection(ICE_CONFIG);
+  const entry = { pc, gain: null, panner: null, audioEl: null, connected: false };
+  peers.set(other, entry);
+
+  localStream.getTracks().forEach(track => pc.addTrack(track, localStream));
+
+  pc.onicecandidate = e => {
+    if (e.candidate) sendSig(other, { type: 'ice', candidate: e.candidate });
+  };
+
+  pc.onconnectionstatechange = () => {
+    entry.connected = (pc.connectionState === 'connected');
+    if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
+      closePeer(other);
+    }
+    renderPeers();
+  };
+
+  pc.ontrack = e => {
+    const stream = e.streams[0];
+    if (!stream) return;
+    // Скрытый muted audio-элемент нужен для Chrome, чтобы WebRTC поток декодировался в AudioContext
+    const a = document.createElement('audio');
+    a.srcObject = stream;
+    a.muted = true;
+    a.autoplay = true;
+    a.playsInline = true;
+    a.play().catch(() => {});
+    entry.audioEl = a;
+
+    const src = audioCtx.createMediaStreamSource(stream);
+    const panner = audioCtx.createStereoPanner();
+    const gain = audioCtx.createGain();
+    gain.gain.value = 0.0;
+    src.connect(panner).connect(gain).connect(audioCtx.destination);
+    entry.panner = panner;
+    entry.gain = gain;
+    entry.connected = true;
+    updateSpatialAudio();
+    renderPeers();
+  };
+
+  if (initiator) {
+    const offer = await pc.createOffer();
+    await pc.setLocalDescription(offer);
+    sendSig(other, { type: 'offer', sdp: pc.localDescription });
+  }
+  renderPeers();
+  return entry;
+}
+
+async function handleSignal(msg) {
+  const from = msg.from;
+  if (!from || from === MY_NICK) return;
+
+  if (msg.type === 'ping') {
+    if (!peers.has(from) && MY_NICK < from) {
+      createPeer(from, true);
+    }
+  } else if (msg.type === 'offer') {
+    const entry = await createPeer(from, false);
+    await entry.pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
+    const answer = await entry.pc.createAnswer();
+    await entry.pc.setLocalDescription(answer);
+    sendSig(from, { type: 'answer', sdp: entry.pc.localDescription });
+  } else if (msg.type === 'answer') {
+    const entry = peers.get(from);
+    if (entry && entry.pc.signalingState === 'have-local-offer') {
+      await entry.pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
+    }
+  } else if (msg.type === 'ice') {
+    const entry = peers.get(from);
+    if (entry && msg.candidate) {
+      try { await entry.pc.addIceCandidate(new RTCIceCandidate(msg.candidate)); } catch {}
+    }
+  }
+}
+
+function closePeer(other) {
+  const entry = peers.get(other);
+  if (!entry) return;
+  try { entry.pc.close(); } catch {}
+  if (entry.audioEl) { entry.audioEl.srcObject = null; entry.audioEl.remove(); }
+  peers.delete(other);
+  renderPeers();
+}
+
+function updateSpatialAudio() {
+  const me = positions[MY_NICK];
+  for (const [other, entry] of peers.entries()) {
+    if (!entry.gain || !entry.panner) continue;
+    const target = positions[other];
+    if (!me || !target || me.w !== target.w) {
+      entry.gain.gain.setTargetAtTime(0, audioCtx.currentTime, 0.08);
+      continue;
+    }
+    const dx = target.x - me.x;
+    const dy = target.y - me.y;
+    const dz = target.z - me.z;
+    const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
+
+    let vol = 0;
+    if (dist <= 3) vol = 1.0;
+    else if (dist < MAX_RANGE) vol = Math.pow(1 - (dist - 3) / (MAX_RANGE - 3), 1.4);
+    vol = Math.max(0, Math.min(2, vol * masterGain));
+
+    // Стерео-панорама (лево/право) с учётом Minecraft yaw
+    const yawRad = (me.yaw * Math.PI) / 180;
+    // Вектор вправо от взгляда игрока в Minecraft: (-cos(yaw), -sin(yaw))
+    const rightX = -Math.cos(yawRad);
+    const rightZ = -Math.sin(yawRad);
+    const horiz = Math.sqrt(dx * dx + dz * dz) || 1;
+    let pan = (dx * rightX + dz * rightZ) / horiz;
+    pan = Math.max(-0.9, Math.min(0.9, pan));
+
+    entry.gain.gain.setTargetAtTime(vol, audioCtx.currentTime, 0.08);
+    entry.panner.pan.setTargetAtTime(pan, audioCtx.currentTime, 0.08);
+  }
+}
+
+function renderPeers() {
+  if (peers.size === 0) {
+    peersEl.innerHTML = '<div class="empty">Пока рядом никого нет в войсчате.<br>Друзья могут зайти через <b>/voice</b> в игре!</div>';
+    return;
+  }
+  const me = positions[MY_NICK];
+  let html = '';
+  for (const [other, entry] of peers.entries()) {
+    const target = positions[other];
+    let distText = entry.connected ? 'В сети' : 'Подключение...';
+    let near = false;
+    if (me && target) {
+      if (me.w !== target.w) {
+        distText = 'Другой мир (не слышно)';
+      } else {
+        const d = Math.round(Math.hypot(target.x - me.x, target.y - me.y, target.z - me.z));
+        if (d <= MAX_RANGE) {
+          distText = `🔊 ${d} бл.`;
+          near = true;
+        } else {
+          distText = `🔇 Далеко (${d} бл.)`;
+        }
+      }
+    }
+    html += `
+      <div class="peer ${near ? 'near' : ''}">
+        <div class="peer-left">
+          <div class="avatar">${other.slice(0, 1).toUpperCase()}</div>
+          <div>${other}</div>
+        </div>
+        <div class="dist ${near ? 'hear' : ''}">${distText}</div>
+      </div>`;
+  }
+  peersEl.innerHTML = html;
+}
+</script>
+</body>
+</html>
