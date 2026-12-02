@@ -73,7 +73,7 @@
     display: none; margin-top: 10px; background: #120f1d;
     border-radius: 999px; height: 8px; overflow: hidden; border: 1px solid var(--border);
   }
-  .meter-bar { height: 100%; width: 0%; background: linear-gradient(90deg, var(--green), var(--gold)); transition: width 0.06s; }
+  .meter-bar { height: 100%; width: 0%; background: linear-gradient(90deg, var(--green), var(--gold)); transition: width 0.05s; }
 
   .vol-row {
     display: none; align-items: center; gap: 10px;
@@ -90,9 +90,10 @@
   .peer {
     display: flex; align-items: center; justify-content: space-between;
     background: #120f1d; border: 1px solid var(--border);
-    padding: 10px 14px; border-radius: 12px; font-size: 14px;
+    padding: 10px 14px; border-radius: 12px; font-size: 14px; transition: 0.15s;
   }
   .peer.near { border-color: rgba(56,229,140,0.45); }
+  .peer.talking { border-color: var(--green); box-shadow: 0 0 14px rgba(56,229,140,0.35); }
   .peer-left { display: flex; align-items: center; gap: 10px; }
   .avatar {
     width: 28px; height: 28px; border-radius: 6px;
@@ -110,7 +111,7 @@
 <div class="wrap">
   <div class="header">
     <h1>🎙 ПОСУДОКРАФТ 3D VOICE</h1>
-    <div class="sub">Войсчат без модов • Java &amp; Bedrock</div>
+    <div class="sub">Войсчат без модов • Java &amp; Bedrock (WSS 3D)</div>
     <div class="pill">
       <span id="dot" class="dot"></span>
       <span id="statusText">Готов к подключению</span>
@@ -126,8 +127,8 @@
 
   <div id="volRow" class="vol-row">
     <span>🔊 Громкость</span>
-    <input id="volSlider" type="range" min="0" max="150" value="100">
-    <span id="volVal">100%</span>
+    <input id="volSlider" type="range" min="0" max="200" value="120">
+    <span id="volVal">120%</span>
   </div>
 
   <div class="section-title">
@@ -146,6 +147,7 @@ const params = new URLSearchParams(location.search);
 const ROOM = (params.get('room') || '').trim();
 const MY_NICK = (params.get('nick') || '').trim();
 const MAX_RANGE = Math.max(5, parseFloat(params.get('range') || '35'));
+const TARGET_RATE = 12000; // 12 кГц чистая речь (устойчиво и без лагов)
 
 const dot = document.getElementById('dot');
 const statusText = document.getElementById('statusText');
@@ -173,34 +175,34 @@ let localStream = null;
 let audioCtx = null;
 let mqttClient = null;
 let isMuted = false;
-let masterGain = 1.0;
+let masterGain = 1.2;
 
-// WebRTC peers: nick -> { pc, audioEl, pendingIce[], state, hasTrack }
+// Активные игроки в войсе: nick -> { lastSeen, lastTalk, nextPlayTime, gainNode, pannerNode }
 const peers = new Map();
 let positions = {};
 
-// STUN + публичные TURN-серверы OpenRelay (пробивают любой NAT и мобильный интернет!)
-const ICE_CONFIG = {
-  iceServers: [
-    { urls: 'stun:stun.l.google.com:19302' },
-    { urls: 'stun:stun1.l.google.com:19302' },
-    {
-      urls: 'turn:openrelay.metered.ca:80',
-      username: 'openrelayproject',
-      credential: 'openrelayproject'
-    },
-    {
-      urls: 'turn:openrelay.metered.ca:443',
-      username: 'openrelayproject',
-      credential: 'openrelayproject'
-    },
-    {
-      urls: 'turn:openrelay.metered.ca:443?transport=tcp',
-      username: 'openrelayproject',
-      credential: 'openrelayproject'
-    }
-  ]
-};
+// Быстрое сжатие 16-bit PCM <-> 8-bit µ-law (1 байт на сэмпл!)
+function linearToMulaw(sample) {
+  let s = Math.max(-1, Math.min(1, sample)) * 32767;
+  const sign = (s < 0) ? 0x80 : 0x00;
+  if (s < 0) s = -s;
+  s = Math.min(32635, s + 132);
+  let exp = 7;
+  for (let mask = 0x4000; (s & mask) === 0 && exp > 0; exp--, mask >>= 1) {}
+  const mant = (s >> (exp + 3)) & 0x0F;
+  return (~(sign | (exp << 4) | mant)) & 0xFF;
+}
+
+const MULAW_TABLE = new Float32Array(256);
+for (let i = 0; i < 256; i++) {
+  let u = (~i) & 0xFF;
+  const sign = (u & 0x80) ? -1 : 1;
+  const exp = (u >> 4) & 0x07;
+  const mant = u & 0x0F;
+  let mag = ((mant << 3) + 132) << exp;
+  mag -= 132;
+  MULAW_TABLE[i] = (sign * mag) / 32768.0;
+}
 
 function setStatus(text, cls) {
   statusText.textContent = text;
@@ -214,31 +216,13 @@ volSlider.addEventListener('input', () => {
 });
 
 muteBtn.addEventListener('click', () => {
-  if (!localStream) return;
   isMuted = !isMuted;
-  localStream.getAudioTracks().forEach(t => t.enabled = !isMuted);
+  if (localStream) localStream.getAudioTracks().forEach(t => t.enabled = !isMuted);
   muteBtn.classList.toggle('muted', isMuted);
   muteBtn.textContent = isMuted ? '🔇 Микрофон ВЫКЛ' : '🎤 Микрофон ВКЛ';
 });
 
-function startMicMeter(stream) {
-  try {
-    const src = audioCtx.createMediaStreamSource(stream);
-    const analyser = audioCtx.createAnalyser();
-    analyser.fftSize = 256;
-    src.connect(analyser);
-    const buf = new Uint8Array(analyser.frequencyBinCount);
-    function loop() {
-      analyser.getByteFrequencyData(buf);
-      let sum = 0;
-      for (let i = 0; i < buf.length; i++) sum += buf[i];
-      const avg = isMuted ? 0 : Math.min(100, (sum / buf.length) * 2.2);
-      meterBar.style.width = avg + '%';
-      requestAnimationFrame(loop);
-    }
-    loop();
-  } catch {}
-}
+function topicBase() { return `posudocraft/v/${ROOM}`; }
 
 startBtn.addEventListener('click', async () => {
   if (!ROOM || !MY_NICK) return;
@@ -256,7 +240,8 @@ startBtn.addEventListener('click', async () => {
     controls.style.display = 'flex';
     meterWrap.style.display = 'block';
     volRow.style.display = 'flex';
-    startMicMeter(localStream);
+
+    setupMicSender(localStream);
     connectMqtt();
   } catch (err) {
     setStatus('Нет доступа к микрофону!', 'err');
@@ -265,7 +250,81 @@ startBtn.addEventListener('click', async () => {
   }
 });
 
-function topicBase() { return `posudocraft/v/${ROOM}`; }
+function setupMicSender(stream) {
+  const src = audioCtx.createMediaStreamSource(stream);
+  const proc = audioCtx.createScriptProcessor(4096, 1, 1);
+  // Нулевой gain чтобы не слышать самого себя (эхо), но ScriptProcessor работал в Chrome
+  const zeroGain = audioCtx.createGain();
+  zeroGain.gain.value = 0;
+  src.connect(proc);
+  proc.connect(zeroGain);
+  zeroGain.connect(audioCtx.destination);
+
+  const ratio = audioCtx.sampleRate / TARGET_RATE;
+  let silenceHold = 0;
+
+  proc.onaudioprocess = (e) => {
+    const input = e.inputBuffer.getChannelData(0);
+    // Вычисляем RMS-громкость
+    let sumSq = 0;
+    for (let i = 0; i < input.length; i++) sumSq += input[i] * input[i];
+    const rms = Math.sqrt(sumSq / input.length);
+    const levelPct = isMuted ? 0 : Math.min(100, rms * 450);
+    meterBar.style.width = levelPct + '%';
+
+    if (isMuted || !mqttClient || !mqttClient.connected) return;
+    // Шумоподавление (шлём только когда говоришь + короткий хвост)
+    if (rms > 0.008) silenceHold = 4;
+    else if (silenceHold > 0) silenceHold--;
+    else return;
+
+    const outLen = Math.floor(input.length / ratio);
+    const encoded = new Uint8Array(outLen);
+    for (let i = 0; i < outLen; i++) {
+      encoded[i] = linearToMulaw(input[Math.floor(i * ratio)]);
+    }
+    mqttClient.publish(`${topicBase()}/audio/${MY_NICK}`, encoded, { qos: 0 });
+  };
+}
+
+function getOrCreatePeer(nick) {
+  let entry = peers.get(nick);
+  if (!entry) {
+    const panner = audioCtx.createStereoPanner();
+    const gain = audioCtx.createGain();
+    gain.gain.value = 1.0;
+    panner.connect(gain).connect(audioCtx.destination);
+    entry = { lastSeen: Date.now(), lastTalk: 0, nextPlayTime: 0, gainNode: gain, pannerNode: panner };
+    peers.set(nick, entry);
+    updatePeerSpatial(nick, entry);
+  }
+  entry.lastSeen = Date.now();
+  return entry;
+}
+
+function playIncomingAudio(nick, uint8) {
+  if (!audioCtx) return;
+  if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+  const entry = getOrCreatePeer(nick);
+  entry.lastTalk = Date.now();
+
+  const len = uint8.length;
+  if (len < 10) return;
+  const buf = audioCtx.createBuffer(1, len, TARGET_RATE);
+  const ch = buf.getChannelData(0);
+  for (let i = 0; i < len; i++) ch[i] = MULAW_TABLE[uint8[i]];
+
+  const src = audioCtx.createBufferSource();
+  src.buffer = buf;
+  src.connect(entry.pannerNode);
+
+  const now = audioCtx.currentTime;
+  if (entry.nextPlayTime < now || entry.nextPlayTime > now + 0.45) {
+    entry.nextPlayTime = now + 0.04;
+  }
+  src.start(entry.nextPlayTime);
+  entry.nextPlayTime += buf.duration;
+}
 
 function connectMqtt() {
   setStatus('Подключение к серверу...', '');
@@ -273,7 +332,7 @@ function connectMqtt() {
   mqttClient = mqtt.connect('wss://broker.emqx.io:8084/mqtt', {
     clientId,
     clean: true,
-    reconnectPeriod: 3000,
+    reconnectPeriod: 2000,
     connectTimeout: 10000
   });
 
@@ -281,7 +340,7 @@ function connectMqtt() {
     setStatus(`В сети как ${MY_NICK}`, 'ok');
     mqttClient.subscribe(`${topicBase()}/pos`);
     mqttClient.subscribe(`${topicBase()}/presence`);
-    mqttClient.subscribe(`${topicBase()}/sig/${MY_NICK}`);
+    mqttClient.subscribe(`${topicBase()}/audio/+`);
     announcePresence();
   });
 
@@ -289,6 +348,15 @@ function connectMqtt() {
   mqttClient.on('error', () => setStatus('Ошибка связи', 'err'));
 
   mqttClient.on('message', (topic, payload) => {
+    const audioPrefix = `${topicBase()}/audio/`;
+    if (topic.startsWith(audioPrefix)) {
+      const from = topic.slice(audioPrefix.length);
+      if (from && from !== MY_NICK) {
+        playIncomingAudio(from, new Uint8Array(payload.buffer, payload.byteOffset, payload.byteLength));
+      }
+      return;
+    }
+
     let msg;
     try { msg = JSON.parse(payload.toString()); } catch { return; }
 
@@ -300,23 +368,27 @@ function connectMqtt() {
       const other = msg.nick;
       if (!other || other === MY_NICK) return;
       if (msg.type === 'hello') {
-        const ex = peers.get(other);
-        if (!ex || ex.pc.connectionState === 'failed' || ex.pc.connectionState === 'disconnected') {
-          if (MY_NICK < other) {
-            createPeer(other, true);
-          } else {
-            sendSig(other, { type: 'ping' });
-          }
-        }
+        getOrCreatePeer(other);
+        renderPeers();
       } else if (msg.type === 'bye') {
-        closePeer(other);
+        peers.delete(other);
+        renderPeers();
       }
-    } else if (topic === `${topicBase()}/sig/${MY_NICK}`) {
-      handleSignal(msg);
     }
   });
 
-  setInterval(announcePresence, 5000);
+  setInterval(() => {
+    announcePresence();
+    const now = Date.now();
+    let changed = false;
+    for (const [k, v] of peers.entries()) {
+      if (now - v.lastSeen > 18000) { peers.delete(k); changed = true; }
+    }
+    renderPeers();
+  }, 3000);
+
+  setInterval(renderPeers, 400);
+
   window.addEventListener('beforeunload', () => {
     if (mqttClient && mqttClient.connected) {
       mqttClient.publish(`${topicBase()}/presence`, JSON.stringify({ type: 'bye', nick: MY_NICK }));
@@ -330,130 +402,42 @@ function announcePresence() {
   }
 }
 
-function sendSig(to, obj) {
-  if (mqttClient && mqttClient.connected) {
-    mqttClient.publish(`${topicBase()}/sig/${to}`, JSON.stringify({ ...obj, from: MY_NICK }));
+function updatePeerSpatial(other, entry) {
+  if (!audioCtx || !entry.gainNode || !entry.pannerNode) return;
+  const me = positions[MY_NICK];
+  const target = positions[other];
+  if (!me || !target) {
+    entry.gainNode.gain.setTargetAtTime(masterGain, audioCtx.currentTime, 0.08);
+    entry.pannerNode.pan.setTargetAtTime(0, audioCtx.currentTime, 0.08);
+    return;
   }
-}
-
-async function createPeer(other, initiator) {
-  closePeer(other);
-  const pc = new RTCPeerConnection(ICE_CONFIG);
-  const entry = { pc, audioEl: null, pendingIce: [], state: 'connecting', hasTrack: false };
-  peers.set(other, entry);
-
-  localStream.getTracks().forEach(track => pc.addTrack(track, localStream));
-
-  pc.onicecandidate = e => {
-    if (e.candidate) sendSig(other, { type: 'ice', candidate: e.candidate });
-  };
-
-  pc.oniceconnectionstatechange = () => {
-    entry.state = pc.iceConnectionState;
-    if (pc.iceConnectionState === 'failed') {
-      closePeer(other);
-      if (MY_NICK < other) setTimeout(() => createPeer(other, true), 2000);
-    }
-    renderPeers();
-  };
-
-  pc.ontrack = e => {
-    const stream = e.streams[0];
-    if (!stream) return;
-    if (entry.audioEl) { entry.audioEl.srcObject = null; entry.audioEl.remove(); }
-
-    // Прямой HTMLAudioElement — работает 100% в Chrome, Edge, Firefox, Safari и на телефонах!
-    const a = document.createElement('audio');
-    a.srcObject = stream;
-    a.autoplay = true;
-    a.playsInline = true;
-    a.volume = 1.0;
-    document.body.appendChild(a);
-    a.play().catch(() => {});
-
-    entry.audioEl = a;
-    entry.hasTrack = true;
-    updateSpatialAudio();
-    renderPeers();
-  };
-
-  if (initiator) {
-    const offer = await pc.createOffer();
-    await pc.setLocalDescription(offer);
-    sendSig(other, { type: 'offer', sdp: pc.localDescription });
+  if (me.w !== target.w) {
+    entry.gainNode.gain.setTargetAtTime(0, audioCtx.currentTime, 0.08);
+    return;
   }
-  renderPeers();
-  return entry;
-}
+  const dx = target.x - me.x;
+  const dy = target.y - me.y;
+  const dz = target.z - me.z;
+  const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
 
-async function flushPendingIce(entry) {
-  while (entry.pendingIce.length > 0) {
-    const cand = entry.pendingIce.shift();
-    try { await entry.pc.addIceCandidate(new RTCIceCandidate(cand)); } catch {}
-  }
-}
+  let vol = 0;
+  if (dist <= 3) vol = 1.0;
+  else if (dist < MAX_RANGE) vol = Math.pow(1 - (dist - 3) / (MAX_RANGE - 3), 1.4);
+  vol = Math.max(0, Math.min(2.0, vol * masterGain));
 
-async function handleSignal(msg) {
-  const from = msg.from;
-  if (!from || from === MY_NICK) return;
+  const yawRad = (me.yaw * Math.PI) / 180;
+  const rightX = -Math.cos(yawRad);
+  const rightZ = -Math.sin(yawRad);
+  const horiz = Math.sqrt(dx * dx + dz * dz) || 1;
+  const pan = Math.max(-0.9, Math.min(0.9, (dx * rightX + dz * rightZ) / horiz));
 
-  if (msg.type === 'ping') {
-    const ex = peers.get(from);
-    if ((!ex || ex.pc.connectionState === 'failed') && MY_NICK < from) {
-      createPeer(from, true);
-    }
-  } else if (msg.type === 'offer') {
-    const entry = await createPeer(from, false);
-    await entry.pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
-    await flushPendingIce(entry);
-    const answer = await entry.pc.createAnswer();
-    await entry.pc.setLocalDescription(answer);
-    sendSig(from, { type: 'answer', sdp: entry.pc.localDescription });
-  } else if (msg.type === 'answer') {
-    const entry = peers.get(from);
-    if (entry && entry.pc.signalingState === 'have-local-offer') {
-      await entry.pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
-      await flushPendingIce(entry);
-    }
-  } else if (msg.type === 'ice') {
-    const entry = peers.get(from);
-    if (entry && msg.candidate) {
-      if (entry.pc.remoteDescription && entry.pc.remoteDescription.type) {
-        try { await entry.pc.addIceCandidate(new RTCIceCandidate(msg.candidate)); } catch {}
-      } else {
-        entry.pendingIce.push(msg.candidate);
-      }
-    }
-  }
-}
-
-function closePeer(other) {
-  const entry = peers.get(other);
-  if (!entry) return;
-  try { entry.pc.close(); } catch {}
-  if (entry.audioEl) { entry.audioEl.srcObject = null; entry.audioEl.remove(); }
-  peers.delete(other);
-  renderPeers();
+  entry.gainNode.gain.setTargetAtTime(vol, audioCtx.currentTime, 0.06);
+  entry.pannerNode.pan.setTargetAtTime(pan, audioCtx.currentTime, 0.06);
 }
 
 function updateSpatialAudio() {
-  const me = positions[MY_NICK];
   for (const [other, entry] of peers.entries()) {
-    if (!entry.audioEl) continue;
-    const target = positions[other];
-    if (!me || !target || me.w !== target.w) {
-      entry.audioEl.volume = 0;
-      continue;
-    }
-    const dx = target.x - me.x;
-    const dy = target.y - me.y;
-    const dz = target.z - me.z;
-    const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
-
-    let vol = 0;
-    if (dist <= 3) vol = 1.0;
-    else if (dist < MAX_RANGE) vol = Math.pow(1 - (dist - 3) / (MAX_RANGE - 3), 1.4);
-    entry.audioEl.volume = Math.max(0, Math.min(1, vol * masterGain));
+    updatePeerSpatial(other, entry);
   }
 }
 
@@ -463,9 +447,11 @@ function renderPeers() {
     return;
   }
   const me = positions[MY_NICK];
+  const now = Date.now();
   let html = '';
   for (const [other, entry] of peers.entries()) {
     const target = positions[other];
+    const talking = (now - entry.lastTalk) < 450;
     let distText = 'В сети';
     let near = false;
     if (me && target) {
@@ -481,15 +467,13 @@ function renderPeers() {
         }
       }
     }
-    const connOk = (entry.state === 'connected' || entry.state === 'completed');
-    const connLabel = connOk ? '🟢 Голос подключён' : (entry.hasTrack ? '🟡 Поток есть (' + entry.state + ')' : '⏳ Соединение (' + entry.state + ')');
     html += `
-      <div class="peer ${near ? 'near' : ''}">
+      <div class="peer ${near ? 'near' : ''} ${talking ? 'talking' : ''}">
         <div class="peer-left">
           <div class="avatar">${other.slice(0, 1).toUpperCase()}</div>
           <div>
             <div>${other}</div>
-            <div class="peer-meta">${connLabel}</div>
+            <div class="peer-meta">${talking ? '🗣️ Говорит...' : '🟢 Голос готов'}</div>
           </div>
         </div>
         <div class="dist ${near ? 'hear' : ''}">${distText}</div>
