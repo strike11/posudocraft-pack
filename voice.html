@@ -90,16 +90,17 @@
   /* Active Controls */
   .active-panel { display: none; }
   .ctrl-grid {
-    display: grid; grid-template-columns: 1fr 1fr; gap: 10px;
+    display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px;
   }
   .btn-ctrl {
-    padding: 11px 14px; border-radius: 10px;
+    padding: 10px 10px; border-radius: 10px;
     background: var(--panel-2); color: var(--text);
-    border: 1px solid var(--border); font-size: 13px; font-weight: 600;
-    cursor: pointer; transition: 0.15s; display: flex; align-items: center; justify-content: center; gap: 7px;
+    border: 1px solid var(--border); font-size: 12px; font-weight: 600;
+    cursor: pointer; transition: 0.15s; display: flex; align-items: center; justify-content: center; gap: 6px;
   }
   .btn-ctrl:hover { background: #2b2f3c; }
   .btn-ctrl.danger { background: rgba(218,55,60,0.16); border-color: var(--red); color: #ff7a7e; }
+  .btn-ctrl.global { background: rgba(88,101,242,0.2); border-color: var(--accent); color: #b7bfff; }
 
   .meter-row {
     margin-top: 12px; display: flex; align-items: center; gap: 10px;
@@ -213,7 +214,8 @@
     <div id="activePanel" class="active-panel">
       <div class="ctrl-grid">
         <button id="muteBtn" class="btn-ctrl">🎤 Микрофон ВКЛ</button>
-        <button id="gateBtn" class="btn-ctrl">🎚 Шумодав: Мягкий</button>
+        <button id="modeBtn" class="btn-ctrl">🎧 Режим: 3D</button>
+        <button id="gateBtn" class="btn-ctrl">🎚 Шумодав: ВКЛ</button>
       </div>
 
       <div class="meter-row">
@@ -267,6 +269,7 @@ const startBox = document.getElementById('startBox');
 const startBtn = document.getElementById('startBtn');
 const activePanel = document.getElementById('activePanel');
 const muteBtn = document.getElementById('muteBtn');
+const modeBtn = document.getElementById('modeBtn');
 const gateBtn = document.getElementById('gateBtn');
 const meterBar = document.getElementById('meterBar');
 const meterThresh = document.getElementById('meterThresh');
@@ -298,7 +301,23 @@ let audioCtx = null;
 let mqttClient = null;
 let isMuted = false;
 let gateEnabled = true;
+let globalMode = localStorage.getItem('posudovoice_global') === '1';
 let masterGain = 1.2;
+
+function syncModeBtn() {
+  modeBtn.classList.toggle('global', globalMode);
+  modeBtn.textContent = globalMode ? '🌍 Глобальный' : '🎧 Режим: 3D';
+  rangeLabel.textContent = globalMode ? 'Режим: Глобальный (вся карта)' : `Радиус: ${MAX_RANGE} бл.`;
+}
+syncModeBtn();
+
+modeBtn.addEventListener('click', () => {
+  globalMode = !globalMode;
+  try { localStorage.setItem('posudovoice_global', globalMode ? '1' : '0'); } catch {}
+  syncModeBtn();
+  updateSpatialAudio();
+  updatePeerCardsUI();
+});
 let micThresholdPct = parseInt(localStorage.getItem('posudovoice_thresh') || '15', 10);
 if (isNaN(micThresholdPct)) micThresholdPct = 15;
 threshSlider.value = String(micThresholdPct);
@@ -369,7 +388,7 @@ muteBtn.addEventListener('click', () => {
 
 gateBtn.addEventListener('click', () => {
   gateEnabled = !gateEnabled;
-  gateBtn.textContent = gateEnabled ? '🎚 Шумодав: Мягкий' : '🔓 Шумодав: ВЫКЛ';
+  gateBtn.textContent = gateEnabled ? '🎚 Шумодав: ВКЛ' : '🔓 Шумодав: ВЫКЛ';
 });
 
 function topicBase() { return `posudocraft/v/${ROOM}`; }
@@ -588,6 +607,14 @@ function updatePeerSpatial(other, entry) {
     return;
   }
 
+  // В Глобальном режиме слышно всех на 100% на любом расстоянии и в любом мире!
+  if (globalMode) {
+    const v = Math.max(0, Math.min(3.0, masterGain * pref.vol));
+    entry.gainNode.gain.setTargetAtTime(v, audioCtx.currentTime, 0.06);
+    entry.pannerNode.pan.setTargetAtTime(0, audioCtx.currentTime, 0.06);
+    return;
+  }
+
   const me = positions[MY_NICK];
   const target = positions[other];
   if (!me || !target) {
@@ -706,7 +733,15 @@ function updatePeerCardsUI() {
     entry.dom.sub.classList.toggle('talk', talking);
 
     const target = positions[other];
-    if (me && target) {
+    if (globalMode) {
+      if (me && target && me.w === target.w) {
+        const d = Math.round(Math.hypot(target.x - me.x, target.y - me.y, target.z - me.z));
+        entry.dom.dist.textContent = `🌍 ${d} бл.`;
+      } else {
+        entry.dom.dist.textContent = '🌍 Глобал';
+      }
+      entry.dom.dist.classList.add('hear');
+    } else if (me && target) {
       if (me.w !== target.w) {
         entry.dom.dist.textContent = 'Другой мир';
         entry.dom.dist.classList.remove('hear');
