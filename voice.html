@@ -3,144 +3,238 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>🎙 ПОСУДОКРАФТ — 3D Войсчат</title>
+<title>ПОСУДОКРАФТ — 3D Voice</title>
 <script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
 <style>
   :root {
-    --bg: #0d0b14;
-    --card: #181426;
-    --border: #2f264a;
-    --accent: #b86bff;
-    --gold: #ffd166;
-    --green: #38e58c;
-    --red: #ff5c77;
-    --text: #f3effa;
-    --muted: #9a90b8;
+    --bg: #111216;
+    --panel: #1b1d24;
+    --panel-2: #232630;
+    --border: #2e3240;
+    --accent: #5865f2;
+    --accent-hover: #4752c4;
+    --green: #23a55a;
+    --red: #da373c;
+    --yellow: #f0b232;
+    --text: #f2f3f5;
+    --muted: #949ba4;
   }
   * { box-sizing: border-box; margin: 0; padding: 0; }
   body {
-    font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
-    background: radial-gradient(circle at top, #1f1638 0%, var(--bg) 65%);
+    font-family: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
+    background: var(--bg);
     color: var(--text);
     min-height: 100vh;
     display: flex;
     align-items: center;
     justify-content: center;
-    padding: 16px;
+    padding: 20px;
   }
-  .wrap {
+  .app {
     width: 100%;
-    max-width: 470px;
-    background: var(--card);
+    max-width: 540px;
+    background: var(--panel);
     border: 1px solid var(--border);
-    border-radius: 20px;
-    padding: 24px;
-    box-shadow: 0 20px 60px rgba(0,0,0,0.6), 0 0 35px rgba(184,107,255,0.12);
+    border-radius: 16px;
+    overflow: hidden;
+    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
   }
-  .header { text-align: center; margin-bottom: 18px; }
-  .header h1 {
-    font-size: 22px;
-    letter-spacing: 0.5px;
-    background: linear-gradient(90deg, var(--gold), var(--accent));
-    -webkit-background-clip: text;
-    -webkit-text-fill-color: transparent;
+
+  /* Top bar */
+  .topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 16px 20px;
+    background: #16181e;
+    border-bottom: 1px solid var(--border);
   }
-  .sub { font-size: 13px; color: var(--muted); margin-top: 4px; }
-  .pill {
-    display: inline-flex; align-items: center; gap: 8px;
-    background: #120f1d; border: 1px solid var(--border);
-    padding: 6px 14px; border-radius: 999px; font-size: 13px; margin-top: 10px;
+  .brand { display: flex; align-items: center; gap: 12px; }
+  .my-head {
+    width: 38px; height: 38px; border-radius: 8px;
+    background: var(--panel-2); border: 2px solid var(--border);
+    image-rendering: pixelated; object-fit: cover;
   }
-  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); }
-  .dot.ok { background: var(--green); box-shadow: 0 0 10px var(--green); }
+  .my-head.live { border-color: var(--green); }
+  .brand-title { font-size: 16px; font-weight: 700; letter-spacing: 0.2px; }
+  .brand-sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
+
+  .status-badge {
+    display: inline-flex; align-items: center; gap: 7px;
+    padding: 5px 11px; border-radius: 999px;
+    background: var(--panel-2); border: 1px solid var(--border);
+    font-size: 12px; font-weight: 600; color: var(--muted);
+  }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+  .dot.ok { background: var(--green); box-shadow: 0 0 8px var(--green); }
   .dot.err { background: var(--red); }
 
-  .btn {
-    width: 100%; padding: 14px 18px; border: none; border-radius: 14px;
-    font-size: 15px; font-weight: 700; cursor: pointer; transition: 0.15s;
-    display: flex; align-items: center; justify-content: center; gap: 8px;
-  }
-  .btn-start {
-    background: linear-gradient(135deg, #9b4dff, #ff5ca8);
-    color: #fff; box-shadow: 0 8px 25px rgba(155,77,255,0.35);
-  }
-  .btn-start:hover { transform: translateY(-1px); filter: brightness(1.08); }
-  .controls { display: none; gap: 10px; margin-top: 14px; }
-  .btn-mute { background: #26203c; color: var(--text); border: 1px solid var(--border); flex: 1; }
-  .btn-mute.muted { background: rgba(255,92,119,0.18); border-color: var(--red); color: var(--red); }
+  .content { padding: 20px; }
 
-  .meter-wrap {
-    display: none; margin-top: 10px; background: #120f1d;
-    border-radius: 999px; height: 8px; overflow: hidden; border: 1px solid var(--border);
+  /* Start screen */
+  .start-box {
+    text-align: center;
+    padding: 12px 0 4px;
   }
-  .meter-bar { height: 100%; width: 0%; background: linear-gradient(90deg, var(--green), var(--gold)); transition: width 0.05s; }
+  .start-desc {
+    font-size: 13px; color: var(--muted); margin-bottom: 16px; line-height: 1.5;
+  }
+  .btn-primary {
+    width: 100%; padding: 13px 18px; border: none; border-radius: 10px;
+    background: var(--accent); color: #fff; font-size: 15px; font-weight: 600;
+    cursor: pointer; transition: 0.15s;
+  }
+  .btn-primary:hover { background: var(--accent-hover); }
+  .btn-primary:disabled { opacity: 0.5; cursor: not-allowed; }
 
-  .vol-row {
-    display: none; align-items: center; gap: 10px;
-    margin-top: 12px; background: #120f1d; padding: 10px 14px; border-radius: 12px;
-    font-size: 13px; color: var(--muted);
+  /* Active Controls */
+  .active-panel { display: none; }
+  .ctrl-grid {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 10px;
   }
-  .vol-row input { flex: 1; accent-color: var(--accent); }
+  .btn-ctrl {
+    padding: 11px 14px; border-radius: 10px;
+    background: var(--panel-2); color: var(--text);
+    border: 1px solid var(--border); font-size: 13px; font-weight: 600;
+    cursor: pointer; transition: 0.15s; display: flex; align-items: center; justify-content: center; gap: 7px;
+  }
+  .btn-ctrl:hover { background: #2b2f3c; }
+  .btn-ctrl.danger { background: rgba(218,55,60,0.16); border-color: var(--red); color: #ff7a7e; }
 
-  .section-title {
-    font-size: 12px; text-transform: uppercase; letter-spacing: 1px;
-    color: var(--muted); margin: 20px 0 10px; display: flex; justify-content: space-between;
+  .meter-row {
+    margin-top: 12px; display: flex; align-items: center; gap: 10px;
+    font-size: 12px; color: var(--muted);
   }
-  .peers { display: flex; flex-direction: column; gap: 8px; max-height: 260px; overflow-y: auto; }
-  .peer {
+  .meter-track {
+    flex: 1; height: 7px; background: #14161b; border-radius: 999px; overflow: hidden;
+    border: 1px solid var(--border);
+  }
+  .meter-fill {
+    height: 100%; width: 0%; background: var(--green); transition: width 0.05s;
+  }
+
+  .master-box {
+    margin-top: 12px; padding: 11px 14px; border-radius: 10px;
+    background: #16181e; border: 1px solid var(--border);
+    display: flex; align-items: center; gap: 12px; font-size: 13px; color: var(--muted);
+  }
+  .master-box input[type="range"] { flex: 1; accent-color: var(--accent); cursor: pointer; }
+  .vol-num { min-width: 40px; text-align: right; color: var(--text); font-weight: 600; font-size: 12px; }
+
+  /* Peers list */
+  .section-head {
     display: flex; align-items: center; justify-content: space-between;
-    background: #120f1d; border: 1px solid var(--border);
-    padding: 10px 14px; border-radius: 12px; font-size: 14px; transition: 0.15s;
+    margin: 20px 0 10px; font-size: 11px; font-weight: 700;
+    text-transform: uppercase; letter-spacing: 0.8px; color: var(--muted);
   }
-  .peer.near { border-color: rgba(56,229,140,0.45); }
-  .peer.talking { border-color: var(--green); box-shadow: 0 0 14px rgba(56,229,140,0.35); }
-  .peer-left { display: flex; align-items: center; gap: 10px; }
-  .avatar {
-    width: 28px; height: 28px; border-radius: 6px;
-    background: #2b2345; display: flex; align-items: center; justify-content: center;
-    font-weight: 700; font-size: 13px; color: var(--gold);
+  .peers { display: flex; flex-direction: column; gap: 10px; max-height: 340px; overflow-y: auto; }
+  .peer-card {
+    background: var(--panel-2); border: 1px solid var(--border);
+    border-radius: 12px; padding: 12px 14px; transition: border-color 0.15s, box-shadow 0.15s;
   }
-  .peer-meta { font-size: 11px; color: var(--muted); margin-top: 2px; }
-  .dist { font-size: 12px; color: var(--muted); text-align: right; }
-  .dist.hear { color: var(--green); font-weight: 600; }
-  .empty { text-align: center; color: var(--muted); font-size: 13px; padding: 18px 0; }
-  .footer { text-align: center; margin-top: 18px; font-size: 11px; color: #6c638a; }
+  .peer-card.talking {
+    border-color: var(--green);
+    box-shadow: 0 0 0 1px rgba(35,165,90,0.35);
+  }
+  .peer-top {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  }
+  .peer-info { display: flex; align-items: center; gap: 11px; min-width: 0; }
+  .peer-head {
+    width: 36px; height: 36px; border-radius: 8px;
+    background: #16181e; image-rendering: pixelated; object-fit: cover;
+    border: 2px solid transparent; flex-shrink: 0;
+  }
+  .peer-card.talking .peer-head { border-color: var(--green); }
+  .peer-name { font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .peer-sub { font-size: 11px; color: var(--muted); margin-top: 2px; }
+  .peer-sub.talk { color: var(--green); font-weight: 600; }
+
+  .dist-tag {
+    font-size: 12px; font-weight: 600; padding: 4px 9px; border-radius: 8px;
+    background: #16181e; color: var(--muted); white-space: nowrap;
+  }
+  .dist-tag.hear { color: var(--green); background: rgba(35,165,90,0.14); }
+
+  /* Per-player volume mixer */
+  .peer-vol {
+    margin-top: 10px; padding-top: 9px; border-top: 1px solid rgba(255,255,255,0.06);
+    display: flex; align-items: center; gap: 10px;
+  }
+  .peer-mute-btn {
+    background: #16181e; border: 1px solid var(--border); color: var(--text);
+    border-radius: 7px; width: 30px; height: 26px; cursor: pointer; font-size: 13px;
+    display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+  }
+  .peer-mute-btn.muted { border-color: var(--red); color: #ff7a7e; background: rgba(218,55,60,0.15); }
+  .peer-vol input[type="range"] { flex: 1; accent-color: var(--green); cursor: pointer; height: 4px; }
+
+  .empty {
+    text-align: center; padding: 26px 12px; font-size: 13px; color: var(--muted);
+    background: #16181e; border: 1px dashed var(--border); border-radius: 12px; line-height: 1.5;
+  }
+  .footer {
+    padding: 12px 20px; background: #16181e; border-top: 1px solid var(--border);
+    display: flex; justify-content: space-between; font-size: 11px; color: var(--muted);
+  }
 </style>
 </head>
 <body>
-<div class="wrap">
-  <div class="header">
-    <h1>🎙 ПОСУДОКРАФТ 3D VOICE</h1>
-    <div class="sub">Войсчат без модов • Java &amp; Bedrock (WSS 3D)</div>
-    <div class="pill">
+<div class="app">
+  <div class="topbar">
+    <div class="brand">
+      <img id="myHead" class="my-head" src="https://mc-heads.net/avatar/Steve/64" alt="">
+      <div>
+        <div class="brand-title">ПОСУДОКРАФТ Voice</div>
+        <div class="brand-sub" id="nickSub">3D-войсчат без модов</div>
+      </div>
+    </div>
+    <div class="status-badge">
       <span id="dot" class="dot"></span>
-      <span id="statusText">Готов к подключению</span>
+      <span id="statusText">Оффлайн</span>
     </div>
   </div>
 
-  <button id="startBtn" class="btn btn-start">🎙 Включить микрофон и войти</button>
+  <div class="content">
+    <div id="startBox" class="start-box">
+      <div class="start-desc">
+        Настоящий 3D-звук по расстоянию прямо из браузера.<br>
+        Работает на Java и Bedrock (телефон) без установки модов.
+      </div>
+      <button id="startBtn" class="btn-primary">🎙 Подключиться к войсчату</button>
+    </div>
 
-  <div id="controls" class="controls">
-    <button id="muteBtn" class="btn btn-mute">🎤 Микрофон ВКЛ</button>
-    <button id="gateBtn" class="btn btn-mute" style="flex:0.75;font-size:13px;">🎚 Шумодав: Мягкий</button>
-  </div>
-  <div id="meterWrap" class="meter-wrap"><div id="meterBar" class="meter-bar"></div></div>
+    <div id="activePanel" class="active-panel">
+      <div class="ctrl-grid">
+        <button id="muteBtn" class="btn-ctrl">🎤 Микрофон ВКЛ</button>
+        <button id="gateBtn" class="btn-ctrl">🎚 Шумодав: Мягкий</button>
+      </div>
 
-  <div id="volRow" class="vol-row">
-    <span>🔊 Громкость</span>
-    <input id="volSlider" type="range" min="0" max="200" value="120">
-    <span id="volVal">120%</span>
+      <div class="meter-row">
+        <span>Микрофон</span>
+        <div class="meter-track"><div id="meterBar" class="meter-fill"></div></div>
+      </div>
+
+      <div class="master-box">
+        <span>🔊 Общая громкость</span>
+        <input id="volSlider" type="range" min="0" max="200" value="120">
+        <span id="volVal" class="vol-num">120%</span>
+      </div>
+    </div>
+
+    <div class="section-head">
+      <span>Игроки в войсчате (<span id="peerCount">0</span>)</span>
+      <span id="rangeLabel">Радиус: 35 бл.</span>
+    </div>
+    <div id="peers" class="peers">
+      <div class="empty">Нажми «Подключиться к войсчату», чтобы слышать игроков рядом.</div>
+    </div>
   </div>
 
-  <div class="section-title">
-    <span>Игроки в войсчате</span>
-    <span id="rangeLabel">Радиус: 35 бл.</span>
+  <div class="footer">
+    <span>posudocraft.sosal.today</span>
+    <span>Java &amp; Bedrock • 3D Stereo</span>
   </div>
-  <div id="peers" class="peers">
-    <div class="empty">Нажми «Включить микрофон», чтобы подключиться к игрокам рядом.</div>
-  </div>
-
-  <div class="footer" id="nickInfo">Открой эту страницу через команду /voice в Minecraft</div>
 </div>
 
 <script>
@@ -148,29 +242,37 @@ const params = new URLSearchParams(location.search);
 const ROOM = (params.get('room') || '').trim();
 const MY_NICK = (params.get('nick') || '').trim();
 const MAX_RANGE = Math.max(5, parseFloat(params.get('range') || '35'));
-const TARGET_RATE = 12000; // 12 кГц чистая речь (устойчиво и без лагов)
+const TARGET_RATE = 12000;
 
+const myHead = document.getElementById('myHead');
+const nickSub = document.getElementById('nickSub');
 const dot = document.getElementById('dot');
 const statusText = document.getElementById('statusText');
+const startBox = document.getElementById('startBox');
 const startBtn = document.getElementById('startBtn');
-const controls = document.getElementById('controls');
+const activePanel = document.getElementById('activePanel');
 const muteBtn = document.getElementById('muteBtn');
 const gateBtn = document.getElementById('gateBtn');
-const meterWrap = document.getElementById('meterWrap');
 const meterBar = document.getElementById('meterBar');
-const volRow = document.getElementById('volRow');
 const volSlider = document.getElementById('volSlider');
 const volVal = document.getElementById('volVal');
 const peersEl = document.getElementById('peers');
+const peerCountEl = document.getElementById('peerCount');
 const rangeLabel = document.getElementById('rangeLabel');
-const nickInfo = document.getElementById('nickInfo');
+
+function avatarUrl(nick) {
+  const clean = (nick || 'Steve').replace(/^\.+/, '').replace(/[^a-zA-Z0-9_]/g, '') || 'Steve';
+  return `https://mc-heads.net/avatar/${encodeURIComponent(clean)}/64`;
+}
 
 rangeLabel.textContent = `Радиус: ${MAX_RANGE} бл.`;
 if (MY_NICK && ROOM) {
-  nickInfo.textContent = `Игрок: ${MY_NICK} • Сервер: posudocraft.sosal.today`;
+  nickSub.textContent = `Игрок: ${MY_NICK}`;
+  myHead.src = avatarUrl(MY_NICK);
+  myHead.onerror = () => { myHead.src = 'https://mc-heads.net/avatar/Steve/64'; };
 } else {
   startBtn.disabled = true;
-  startBtn.textContent = '❌ Открой ссылку из /voice в Minecraft';
+  startBtn.textContent = 'Открой ссылку через /voice в Minecraft';
 }
 
 let localStream = null;
@@ -180,11 +282,20 @@ let isMuted = false;
 let gateEnabled = true;
 let masterGain = 1.2;
 
-// Активные игроки в войсе: nick -> { lastSeen, lastTalk, nextPlayTime, gainNode, pannerNode }
+// Сохранённые настройки громкости для каждого игрока: nick -> { vol: 0..2, muted: bool }
+const savedPeerPrefs = JSON.parse(localStorage.getItem('posudovoice_prefs') || '{}');
+function getPeerPref(nick) {
+  if (!savedPeerPrefs[nick]) savedPeerPrefs[nick] = { vol: 1.0, muted: false };
+  return savedPeerPrefs[nick];
+}
+function savePeerPrefs() {
+  try { localStorage.setItem('posudovoice_prefs', JSON.stringify(savedPeerPrefs)); } catch {}
+}
+
+// peers: nick -> { lastSeen, lastTalk, nextPlayTime, gainNode, pannerNode, domCard }
 const peers = new Map();
 let positions = {};
 
-// Быстрое сжатие 16-bit PCM <-> 8-bit µ-law (1 байт на сэмпл!)
 function linearToMulaw(sample) {
   let s = Math.max(-1, Math.min(1, sample)) * 32767;
   const sign = (s < 0) ? 0x80 : 0x00;
@@ -210,6 +321,7 @@ for (let i = 0; i < 256; i++) {
 function setStatus(text, cls) {
   statusText.textContent = text;
   dot.className = 'dot ' + (cls || '');
+  myHead.classList.toggle('live', cls === 'ok');
 }
 
 volSlider.addEventListener('input', () => {
@@ -221,7 +333,7 @@ volSlider.addEventListener('input', () => {
 muteBtn.addEventListener('click', () => {
   isMuted = !isMuted;
   if (localStream) localStream.getAudioTracks().forEach(t => t.enabled = !isMuted);
-  muteBtn.classList.toggle('muted', isMuted);
+  muteBtn.classList.toggle('danger', isMuted);
   muteBtn.textContent = isMuted ? '🔇 Микрофон ВЫКЛ' : '🎤 Микрофон ВКЛ';
 });
 
@@ -235,7 +347,7 @@ function topicBase() { return `posudocraft/v/${ROOM}`; }
 startBtn.addEventListener('click', async () => {
   if (!ROOM || !MY_NICK) return;
   startBtn.disabled = true;
-  setStatus('Запрос микрофона...', '');
+  setStatus('Микрофон...', '');
   try {
     localStream = await navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
@@ -244,15 +356,14 @@ startBtn.addEventListener('click', async () => {
     audioCtx = new (window.AudioContext || window.webkitAudioContext)();
     if (audioCtx.state === 'suspended') await audioCtx.resume();
 
-    startBtn.style.display = 'none';
-    controls.style.display = 'flex';
-    meterWrap.style.display = 'block';
-    volRow.style.display = 'flex';
+    startBox.style.display = 'none';
+    activePanel.style.display = 'block';
+    peersEl.innerHTML = '<div class="empty">Пока рядом никого нет в войсчате.<br>Друзья могут зайти через <b>/voice</b> в игре!</div>';
 
     setupMicSender(localStream);
     connectMqtt();
   } catch (err) {
-    setStatus('Нет доступа к микрофону!', 'err');
+    setStatus('Нет микрофона', 'err');
     startBtn.disabled = false;
     alert('Разреши доступ к микрофону в браузере и нажми кнопку ещё раз.');
   }
@@ -261,7 +372,7 @@ startBtn.addEventListener('click', async () => {
 function setupMicSender(stream) {
   const src = audioCtx.createMediaStreamSource(stream);
   const proc = audioCtx.createScriptProcessor(4096, 1, 1);
-  // Якорь активности: сверхтихий сигнал не даёт Chrome усыплять вкладку, когда игрок переключился в Minecraft!
+
   const keepAliveOsc = audioCtx.createOscillator();
   const keepAliveGain = audioCtx.createGain();
   keepAliveGain.gain.value = 0.00001;
@@ -282,12 +393,10 @@ function setupMicSender(stream) {
     let sumSq = 0;
     for (let i = 0; i < input.length; i++) sumSq += input[i] * input[i];
     const rms = Math.sqrt(sumSq / input.length);
-    const levelPct = isMuted ? 0 : Math.min(100, rms * 500);
-    meterBar.style.width = levelPct + '%';
+    meterBar.style.width = (isMuted ? 0 : Math.min(100, rms * 500)) + '%';
 
     if (isMuted || !mqttClient || !mqttClient.connected) return;
     if (gateEnabled) {
-      // Мягкий порог + удержание ~1.1 сек после речи, чтобы не обрезать окончания фраз!
       if (rms > 0.0025) silenceHold = 13;
       else if (silenceHold > 0) silenceHold--;
       else return;
@@ -309,8 +418,9 @@ function getOrCreatePeer(nick) {
     const gain = audioCtx.createGain();
     gain.gain.value = 1.0;
     panner.connect(gain).connect(audioCtx.destination);
-    entry = { lastSeen: Date.now(), lastTalk: 0, nextPlayTime: 0, gainNode: gain, pannerNode: panner };
+    entry = { lastSeen: Date.now(), lastTalk: 0, nextPlayTime: 0, gainNode: gain, pannerNode: panner, dom: null };
     peers.set(nick, entry);
+    rebuildPeerList();
     updatePeerSpatial(nick, entry);
   }
   entry.lastSeen = Date.now();
@@ -328,7 +438,7 @@ function playIncomingAudio(nick, uint8) {
   const buf = audioCtx.createBuffer(1, len, TARGET_RATE);
   const ch = buf.getChannelData(0);
   for (let i = 0; i < len; i++) ch[i] = MULAW_TABLE[uint8[i]];
-  // Микро-сглаживание краёв (убирает щелчки на стыках)
+
   const fade = Math.min(24, Math.floor(len / 8));
   for (let i = 0; i < fade; i++) {
     const k = i / fade;
@@ -341,7 +451,6 @@ function playIncomingAudio(nick, uint8) {
   src.connect(entry.pannerNode);
 
   const now = audioCtx.currentTime;
-  // Jitter-буфер 140мс сглаживает любые скачки пинга без пропадания голоса!
   if (entry.nextPlayTime < now || entry.nextPlayTime > now + 0.65) {
     entry.nextPlayTime = now + 0.14;
   }
@@ -350,17 +459,14 @@ function playIncomingAudio(nick, uint8) {
 }
 
 function connectMqtt() {
-  setStatus('Подключение к серверу...', '');
+  setStatus('Подключение...', '');
   const clientId = 'pv_' + MY_NICK.replace(/[^a-zA-Z0-9]/g, '') + '_' + Math.random().toString(16).slice(2, 8);
   mqttClient = mqtt.connect('wss://broker.emqx.io:8084/mqtt', {
-    clientId,
-    clean: true,
-    reconnectPeriod: 2000,
-    connectTimeout: 10000
+    clientId, clean: true, reconnectPeriod: 2000, connectTimeout: 10000
   });
 
   mqttClient.on('connect', () => {
-    setStatus(`В сети как ${MY_NICK}`, 'ok');
+    setStatus('Подключено', 'ok');
     mqttClient.subscribe(`${topicBase()}/pos`);
     mqttClient.subscribe(`${topicBase()}/presence`);
     mqttClient.subscribe(`${topicBase()}/audio/+`);
@@ -368,7 +474,7 @@ function connectMqtt() {
   });
 
   mqttClient.on('reconnect', () => setStatus('Переподключение...', ''));
-  mqttClient.on('error', () => setStatus('Ошибка связи', 'err'));
+  mqttClient.on('error', () => setStatus('Ошибка', 'err'));
 
   mqttClient.on('message', (topic, payload) => {
     const audioPrefix = `${topicBase()}/audio/`;
@@ -386,16 +492,14 @@ function connectMqtt() {
     if (topic === `${topicBase()}/pos`) {
       positions = msg || {};
       updateSpatialAudio();
-      renderPeers();
+      updatePeerCardsUI();
     } else if (topic === `${topicBase()}/presence`) {
       const other = msg.nick;
       if (!other || other === MY_NICK) return;
       if (msg.type === 'hello') {
         getOrCreatePeer(other);
-        renderPeers();
       } else if (msg.type === 'bye') {
-        peers.delete(other);
-        renderPeers();
+        if (peers.delete(other)) rebuildPeerList();
       }
     }
   });
@@ -403,14 +507,14 @@ function connectMqtt() {
   setInterval(() => {
     announcePresence();
     const now = Date.now();
-    let changed = false;
+    let removed = false;
     for (const [k, v] of peers.entries()) {
-      if (now - v.lastSeen > 18000) { peers.delete(k); changed = true; }
+      if (now - v.lastSeen > 18000) { peers.delete(k); removed = true; }
     }
-    renderPeers();
+    if (removed) rebuildPeerList();
   }, 3000);
 
-  setInterval(renderPeers, 400);
+  setInterval(updatePeerCardsUI, 250);
 
   window.addEventListener('beforeunload', () => {
     if (mqttClient && mqttClient.connected) {
@@ -427,10 +531,16 @@ function announcePresence() {
 
 function updatePeerSpatial(other, entry) {
   if (!audioCtx || !entry.gainNode || !entry.pannerNode) return;
+  const pref = getPeerPref(other);
+  if (pref.muted) {
+    entry.gainNode.gain.setTargetAtTime(0, audioCtx.currentTime, 0.05);
+    return;
+  }
+
   const me = positions[MY_NICK];
   const target = positions[other];
   if (!me || !target) {
-    entry.gainNode.gain.setTargetAtTime(masterGain, audioCtx.currentTime, 0.08);
+    entry.gainNode.gain.setTargetAtTime(masterGain * pref.vol, audioCtx.currentTime, 0.08);
     entry.pannerNode.pan.setTargetAtTime(0, audioCtx.currentTime, 0.08);
     return;
   }
@@ -438,6 +548,7 @@ function updatePeerSpatial(other, entry) {
     entry.gainNode.gain.setTargetAtTime(0, audioCtx.currentTime, 0.08);
     return;
   }
+
   const dx = target.x - me.x;
   const dy = target.y - me.y;
   const dz = target.z - me.z;
@@ -446,7 +557,7 @@ function updatePeerSpatial(other, entry) {
   let vol = 0;
   if (dist <= 3) vol = 1.0;
   else if (dist < MAX_RANGE) vol = Math.pow(1 - (dist - 3) / (MAX_RANGE - 3), 1.4);
-  vol = Math.max(0, Math.min(2.0, vol * masterGain));
+  vol = Math.max(0, Math.min(3.0, vol * masterGain * pref.vol));
 
   const yawRad = (me.yaw * Math.PI) / 180;
   const rightX = -Math.cos(yawRad);
@@ -464,45 +575,102 @@ function updateSpatialAudio() {
   }
 }
 
-function renderPeers() {
+// Перестраиваем DOM карточек ТОЛЬКО когда кто-то вошёл/вышел — ползунки громкости не сбиваются при перетаскивании!
+function rebuildPeerList() {
+  peerCountEl.textContent = String(peers.size);
   if (peers.size === 0) {
     peersEl.innerHTML = '<div class="empty">Пока рядом никого нет в войсчате.<br>Друзья могут зайти через <b>/voice</b> в игре!</div>';
     return;
   }
+  peersEl.innerHTML = '';
+  for (const [other, entry] of peers.entries()) {
+    const pref = getPeerPref(other);
+    const card = document.createElement('div');
+    card.className = 'peer-card';
+
+    const pct = Math.round(pref.vol * 100);
+    card.innerHTML = `
+      <div class="peer-top">
+        <div class="peer-info">
+          <img class="peer-head" src="${avatarUrl(other)}" alt="">
+          <div>
+            <div class="peer-name">${other}</div>
+            <div class="peer-sub">Голос готов</div>
+          </div>
+        </div>
+        <div class="dist-tag">В сети</div>
+      </div>
+      <div class="peer-vol">
+        <button class="peer-mute-btn ${pref.muted ? 'muted' : ''}" title="Замутить игрока">${pref.muted ? '🔇' : '🔊'}</button>
+        <input type="range" min="0" max="200" value="${pct}">
+        <span class="vol-num">${pct}%</span>
+      </div>`;
+
+    const img = card.querySelector('.peer-head');
+    img.onerror = () => { img.src = 'https://mc-heads.net/avatar/Steve/64'; };
+
+    const mBtn = card.querySelector('.peer-mute-btn');
+    const slider = card.querySelector('input[type="range"]');
+    const num = card.querySelector('.vol-num');
+
+    mBtn.addEventListener('click', () => {
+      pref.muted = !pref.muted;
+      mBtn.classList.toggle('muted', pref.muted);
+      mBtn.textContent = pref.muted ? '🔇' : '🔊';
+      savePeerPrefs();
+      updatePeerSpatial(other, entry);
+    });
+
+    slider.addEventListener('input', () => {
+      const v = parseInt(slider.value, 10);
+      pref.vol = v / 100;
+      if (v > 0 && pref.muted) {
+        pref.muted = false;
+        mBtn.classList.remove('muted');
+        mBtn.textContent = '🔊';
+      }
+      num.textContent = v + '%';
+      savePeerPrefs();
+      updatePeerSpatial(other, entry);
+    });
+
+    entry.dom = {
+      card,
+      sub: card.querySelector('.peer-sub'),
+      dist: card.querySelector('.dist-tag')
+    };
+    peersEl.appendChild(card);
+  }
+  updatePeerCardsUI();
+}
+
+function updatePeerCardsUI() {
   const me = positions[MY_NICK];
   const now = Date.now();
-  let html = '';
   for (const [other, entry] of peers.entries()) {
-    const target = positions[other];
+    if (!entry.dom) continue;
     const talking = (now - entry.lastTalk) < 450;
-    let distText = 'В сети';
-    let near = false;
+    entry.dom.card.classList.toggle('talking', talking);
+    entry.dom.sub.textContent = talking ? 'Говорит...' : 'В сети';
+    entry.dom.sub.classList.toggle('talk', talking);
+
+    const target = positions[other];
     if (me && target) {
       if (me.w !== target.w) {
-        distText = 'Другой мир';
+        entry.dom.dist.textContent = 'Другой мир';
+        entry.dom.dist.classList.remove('hear');
       } else {
         const d = Math.round(Math.hypot(target.x - me.x, target.y - me.y, target.z - me.z));
         if (d <= MAX_RANGE) {
-          distText = `🔊 ${d} бл.`;
-          near = true;
+          entry.dom.dist.textContent = `${d} бл.`;
+          entry.dom.dist.classList.add('hear');
         } else {
-          distText = `🔇 ${d} бл.`;
+          entry.dom.dist.textContent = `Далеко (${d} бл.)`;
+          entry.dom.dist.classList.remove('hear');
         }
       }
     }
-    html += `
-      <div class="peer ${near ? 'near' : ''} ${talking ? 'talking' : ''}">
-        <div class="peer-left">
-          <div class="avatar">${other.slice(0, 1).toUpperCase()}</div>
-          <div>
-            <div>${other}</div>
-            <div class="peer-meta">${talking ? '🗣️ Говорит...' : '🟢 Голос готов'}</div>
-          </div>
-        </div>
-        <div class="dist ${near ? 'hear' : ''}">${distText}</div>
-      </div>`;
   }
-  peersEl.innerHTML = html;
 }
 </script>
 </body>
