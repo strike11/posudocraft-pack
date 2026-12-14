@@ -156,74 +156,8 @@
     img { display: block; max-width: 100%; }
     button { font-family: inherit; }
 
-    /* ==================== LEFT SLIM APP RAIL (EXACT REFERENCE!) ==================== */
-    .rail {
-      position: fixed; top: 0; left: 0; bottom: 0; width: var(--rail-w); z-index: 80;
-      background: var(--rail);
-      border-right: 1px solid #151518;
-      display: flex; flex-direction: column; align-items: center;
-      padding: 16px 0 18px; gap: 6px;
-    }
-    .rail-brand {
-      display: flex; flex-direction: column; align-items: center; gap: 6px; margin-bottom: 14px;
-    }
-    .rail-logo {
-      width: 34px; height: 34px; border-radius: 8px; overflow: hidden;
-      border: 1px solid #26262c; background: #111;
-    }
-    .rail-logo img { width: 100%; height: 100%; image-rendering: pixelated; }
-    .rail-tag {
-      font-size: 9px; font-weight: 800; color: var(--green);
-      letter-spacing: 0.6px; text-transform: uppercase;
-    }
-
-    .rail-sec-lbl {
-      font-size: 9px; font-weight: 700; color: #52545d; text-transform: uppercase;
-      letter-spacing: 0.9px; margin: 12px 0 4px;
-    }
-    .rail-btn {
-      position: relative;
-      width: 40px; height: 40px; border-radius: 10px;
-      display: flex; align-items: center; justify-content: center;
-      color: #7c7f8a; transition: background 0.15s, color 0.15s;
-    }
-    .rail-btn:hover, .rail-btn.active { background: #151519; color: #fff; }
-    .rail-btn.active::before {
-      content: ""; position: absolute; left: -13px; top: 10px; bottom: 10px; width: 3px;
-      border-radius: 0 3px 3px 0; background: var(--green);
-    }
-    .rail-btn svg { width: 19px; height: 19px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-    .rail-btn[data-tip]::after {
-      content: attr(data-tip);
-      position: absolute; left: 54px; top: 50%; transform: translateY(-50%) translateX(-4px);
-      background: #16161b; color: #fff; border: 1px solid #2a2a33;
-      padding: 5px 10px; border-radius: 6px; font-size: 11px; font-weight: 700;
-      white-space: nowrap; opacity: 0; pointer-events: none; transition: 0.14s;
-    }
-    .rail-btn[data-tip]:hover::after { opacity: 1; transform: translateY(-50%) translateX(0); }
-
-    .rail-voice-avatars {
-      display: flex; flex-direction: column; align-items: center; gap: 7px; margin-top: 4px;
-    }
-    .rail-av {
-      position: relative; width: 32px; height: 32px; border-radius: 50%;
-      border: 2px solid #202026; overflow: hidden; transition: border-color 0.15s, transform 0.15s;
-    }
-    .rail-av.live { border-color: var(--green); }
-    .rail-av:hover { transform: scale(1.08); border-color: #fff; }
-    .rail-av img { width: 100%; height: 100%; object-fit: cover; }
-
-    .rail-bottom {
-      margin-top: auto; display: flex; flex-direction: column; align-items: center; gap: 8px;
-    }
-    .rail-me {
-      position: relative; width: 34px; height: 34px; border-radius: 50%;
-      border: 2px solid var(--green); overflow: hidden;
-    }
-    .rail-me img { width: 100%; height: 100%; object-fit: cover; }
-
-    /* Main content offset by rail */
-    .shell { margin-left: var(--rail-w); min-height: 100vh; background: var(--black); }
+    /* Main full-width shell */
+    .shell { min-height: 100vh; background: var(--black); }
 
     /* ==================== HERO (EXACT ENDER REFERENCE!) ==================== */
     .hero {
@@ -669,53 +603,6 @@
   </style>
 </head>
 <body>
-  <!-- ==================== SLIM LEFT APP SIDEBAR RAIL ==================== -->
-  <aside class="rail" aria-label="Боковая навигация">
-    <a href="#top" class="rail-brand" title="ПОСУДОКРАФТ">
-      <div class="rail-logo"><img src="./assets/favicon.png" alt="ПОСУДОКРАФТ"></div>
-      <span class="rail-tag">24/7</span>
-    </a>
-
-    <span class="rail-sec-lbl">Меню</span>
-    <a href="#top" class="rail-btn active" data-tip="Главная">
-      <svg viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V21a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/></svg>
-    </a>
-    <a href="#overview" class="rail-btn" data-tip="Обзор сервера">
-      <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9h10M7 13h6"/></svg>
-    </a>
-    <a href="#screens" class="rail-btn" data-tip="Скриншоты">
-      <svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>
-    </a>
-    <a href="#modes" class="rail-btn" data-tip="8 мини-игр">
-      <svg viewBox="0 0 24 24"><path d="M6 12h4m-2-2v4m7-3h.01M18 13h.01"/><rect x="2" y="6" width="20" height="12" rx="4"/></svg>
-    </a>
-    <a href="#donate" class="rail-btn" data-tip="Привилегии">
-      <svg viewBox="0 0 24 24"><path d="m2 7 5 5 5-7 5 7 5-5-2 12H4z"/></svg>
-    </a>
-
-    <span class="rail-sec-lbl">Войс</span>
-    <a href="./voice.html" class="rail-btn" data-tip="Открыть 3D-войсчат">
-      <svg viewBox="0 0 24 24"><path d="M11 5 6 9H2v6h4l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14"/></svg>
-    </a>
-    <div class="rail-voice-avatars">
-      <a href="./voice.html" class="rail-av live" title="Войти в 3D-войсчат"><img src="./assets/avatars/babka.webp" alt="Бабка в войсе"></a>
-      <a href="./voice.html" class="rail-av live" title="Войти в 3D-войсчат"><img src="./assets/avatars/pistoletov.webp" alt="Пистолетов в войсе"></a>
-      <a href="./voice.html" class="rail-av" title="Войти в 3D-войсчат"><img src="./assets/avatars/cwars_npc.webp" alt="Битва Стран"></a>
-    </div>
-
-    <div class="rail-bottom">
-      <a href="https://t.me/feya_posudomoyka" target="_blank" rel="noopener noreferrer" class="rail-btn" data-tip="Telegram-канал">
-        <svg viewBox="0 0 24 24"><path d="m22 2-7 20-4-9-9-4z"/><path d="M22 2 11 13"/></svg>
-      </a>
-      <a href="https://discord.gg/NQRHGvyb9d" target="_blank" rel="noopener noreferrer" class="rail-btn" data-tip="Discord">
-        <svg viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
-      </a>
-      <a href="https://posudocraft.trademc.org" target="_blank" rel="noopener noreferrer" class="rail-me" title="Магазин доната">
-        <img src="./assets/favicon.png" alt="Донат">
-      </a>
-    </div>
-  </aside>
-
   <div class="shell" id="top">
     <!-- ==================== HERO ==================== -->
     <header class="hero">
