@@ -223,10 +223,28 @@
       display: flex; align-items: center; justify-content: space-between; gap: 16px;
     }
     .top-brand {
-      display: inline-flex; align-items: center; gap: 11px;
-      font-size: 14px; font-weight: 900; letter-spacing: 2px; text-transform: uppercase; color: #fff;
+      display: inline-flex; align-items: center; gap: 12px;
+      padding: 6px 14px 6px 6px; border-radius: 10px;
+      background: rgba(0, 0, 0, 0.56); border: 1px solid rgba(255, 255, 255, 0.14);
+      backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+      transition: border-color 0.15s, transform 0.15s;
     }
-    .top-brand svg { width: 26px; height: 26px; }
+    .top-brand:hover { border-color: var(--green); transform: translateY(-1px); }
+    .top-brand-icon {
+      width: 36px; height: 36px; border-radius: 7px; overflow: hidden;
+      border: 1.5px solid var(--green); box-shadow: 0 0 14px rgba(20, 241, 91, 0.35);
+      flex-shrink: 0; background: #0b0b0e;
+    }
+    .top-brand-icon img { width: 100%; height: 100%; image-rendering: pixelated; object-fit: cover; }
+    .top-brand-txt { display: flex; flex-direction: column; line-height: 1.05; }
+    .top-brand-name {
+      font-size: 15px; font-weight: 900; letter-spacing: 1.6px; text-transform: uppercase; color: #fff;
+    }
+    .top-brand-name em { font-style: normal; color: var(--green); }
+    .top-brand-sub {
+      font-size: 9px; font-weight: 800; letter-spacing: 1.4px; text-transform: uppercase;
+      color: #9ba0ad; margin-top: 3px;
+    }
     .top-cta-wrap { display: flex; align-items: center; gap: 10px; }
     .btn-white-sharp {
       display: inline-flex; align-items: center; justify-content: center; gap: 8px;
@@ -682,11 +700,12 @@
     <header class="hero">
       <div class="hero-backdrop">
         <div class="hero-topbar">
-          <a href="#top" class="top-brand">
-            <svg viewBox="0 0 24 24" fill="none" stroke="#14f15b" stroke-width="2.2">
-              <path d="M12 2 3 7v10l9 5 9-5V7z"/><path d="M12 22V12M12 12 3 7M12 12l9-5"/>
-            </svg>
-            <span>ПОСУДОКРАФТ</span>
+          <a href="#top" class="top-brand" aria-label="ПОСУДОКРАФТ — на главную">
+            <span class="top-brand-icon"><img src="./assets/favicon.png" alt="ПОСУДОКРАФТ"></span>
+            <span class="top-brand-txt">
+              <span class="top-brand-name">ПОСУДО<em>КРАФТ</em></span>
+              <span class="top-brand-sub">JAVA 1.16.5–26.x • OFFICIAL</span>
+            </span>
           </a>
           <div class="top-cta-wrap">
             <a href="./voice/" class="btn-dark-sharp">🎙 ВОЙСЧАТ</a>
