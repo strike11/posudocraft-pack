@@ -1,0 +1,5 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://strike11.github.io/posudocraft-pack/sitemap.xml
+Host: https://strike11.github.io/posudocraft-pack

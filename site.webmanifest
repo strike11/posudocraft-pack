@@ -1,0 +1,16 @@
+{
+  "name": "ПОСУДОКРАФТ — Minecraft сервер [1.16.5–26.x]",
+  "short_name": "ПОСУДОКРАФТ",
+  "description": "Уникальный сервер Minecraft без лицензии с 8 авторскими мини-играми, 1.8 PvP, 3D-оружием CS2 и 3D-войсчатом без модов.",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#090a10",
+  "theme_color": "#ff4fd8",
+  "icons": [
+    {
+      "src": "./assets/favicon.png",
+      "sizes": "64x64",
+      "type": "image/png"
+    }
+  ]
+}
